@@ -68,10 +68,10 @@ The redirect firewall:
 - rejects dangerous schemes such as `javascript:`, `data:`, `vbscript:`, and `file:`
 - rejects HTTP redirects except exact loopback `127.0.0.1` or `[::1]` in the `native` policy
 - rejects `localhost` HTTP unless `allowLocalhostHttp` is explicitly enabled
-- rejects custom URI schemes unless `allowCustomSchemes` is enabled and the exact lowercase scheme appears in `allowedCustomSchemes`
+- rejects custom URI schemes unless `allowCustomSchemes` is enabled, the exact lowercase scheme appears in `allowedCustomSchemes`, and the scheme has a dot like `com.example.app` (RFC 8252)
 - treats OAuth secrets in redirect URI query strings as unsafe
 
-Canonical matching normalizes scheme and host case, percent-encoding case, and unreserved percent-encoded characters. It does not resolve dot segments because dot segments are rejected instead. It does not add or remove path slashes or perform wildcard matching.
+Canonical matching normalizes scheme and host case, percent-encoding case, and unreserved percent-encoded characters. It does not resolve dot segments because dot segments are rejected instead. It does not add or remove path slashes or perform wildcard matching. The port must match too. A native app that opens a random loopback port must put the URI with that port in the list.
 
 ## PKCE, state, and nonce
 
@@ -111,7 +111,7 @@ The authorization request firewall:
 - rejects fragment response mode
 - validates scope token syntax, allowlists, denylists, duplicates, and control characters
 - rejects secrets and tokens embedded in authorization request parameters
-- supports PAR-oriented confidential policies through `requirePar`
+- supports PAR-oriented confidential policies through `requirePar`. A request that carries a valid `request_uri` may then leave out the parameters that were pushed. Audit the pushed parameters separately with the `strict` policy
 
 ## Callback and mix-up firewall
 
@@ -129,7 +129,7 @@ The callback firewall:
 - implements RFC 9207 `iss` validation with exact canonical issuer matching
 - detects duplicate parameters such as `?code=a&code=b` and `?state=x&state=y`
 - rejects fragment response mode and token material in fragments
-- requires `state` and compares it in constant time when `expectedState` is supplied
+- requires `state` and compares it in constant time when `expectedState` is supplied. A supplied `expectedState`, `expectedIssuer`, or `expectedCodeChallenge` that is not a string, such as `undefined` from an expired session, fails the audit
 - validates authorization code shape without echoing it in findings
 - detects token and secret parameters in callback query strings
 - detects OAuth secrets in Referer query strings or fragments
@@ -164,7 +164,13 @@ const discovery = auditDiscoveryMetadata(metadataJsonOrObject, {
 });
 ```
 
-The discovery firewall validates required endpoints, exact issuer equality, signing algorithm metadata, flow metadata, PKCE support, object shape, duplicate JSON object keys, numeric resource bounds, UTF-8 byte length, depth, key count, and object-injection keys. Malformed flow metadata and noncanonical whitespace in response or grant type values fail closed. Audit reports cap findings with `maxFindings`; truncation is itself a failure so `maxFindings: 0` cannot hide findings.
+The discovery firewall validates required endpoints, exact issuer equality, signing algorithm metadata, flow metadata, PKCE support, object shape, duplicate JSON object keys, numeric resource bounds, UTF-8 byte length, depth, key count, and object-injection keys. Malformed flow metadata and noncanonical whitespace in response or grant type values fail closed.
+
+Many large public providers publish metadata that fails this audit, because they still advertise implicit or hybrid response types or plain PKCE, or leave out `grant_types_supported` or `code_challenge_methods_supported`. Google, Microsoft, Apple, and GitLab all did in December 2026. Check the finding codes if you must work with such a provider, and never ignore an issuer or endpoint finding.
+
+The audited endpoints are authorization, token, JWKS, userinfo, revocation, introspection, end session, pushed authorization request, registration, device authorization, and backchannel authentication. Other URLs in the document, such as `mtls_endpoint_aliases`, are not checked.
+
+Audit reports cap findings with `maxFindings`; truncation is itself a failure so `maxFindings: 0` cannot hide findings.
 
 Endpoint validation requires HTTPS and rejects:
 
@@ -212,7 +218,7 @@ oauthcage audit-discovery - --expected-issuer https://issuer.example < discovery
 oauthcage audit-endpoint https://issuer.example/jwks
 ```
 
-Use `--json` for machine-readable output and `--policy` to select `strict`, `spa`, `confidential`, or `native`. Passing `-` reads at most one mebibyte from standard input without trimming hostile whitespace.
+Use `--json` for machine-readable output and `--policy` to select `strict`, `spa`, `confidential`, or `native`. Passing `-` reads at most one mebibyte from standard input without trimming hostile whitespace. A final newline counts as whitespace, so write the input file without one, for example with `printf '%s'`. JSON for `audit-discovery` may end with a newline.
 
 `audit-endpoint` applies the endpoint firewall described above to a single JWKS, token, authorization, userinfo, revocation, or PAR endpoint URL. It exits `0` when the URL passes, `1` when the policy rejects it, and `2` for usage errors. Findings name the failed check without echoing the rejected URL path or query.
 

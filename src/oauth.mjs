@@ -1,11 +1,11 @@
 /* OAuth 2.0 authorization request, callback, token request, and RFC 9207 mix-up defenses. */
 
 import { CODE, OAuthCageError, OAUTHCAGE_SEVERITY } from './errors.mjs';
-import { firstValue, hasParameter, parseParameterObject, parseParameterString, splitUrlParameters } from './params.mjs';
+import { firstValue, hasParameter, parseParameterObject, parseParameters, parseParameterString, splitUrlParameters } from './params.mjs';
 import { resolvePolicy } from './policy.mjs';
 import { validateNonceShape, validatePkceVerifierShape, validateStateShape, verifyPkce, verifyState } from './pkce.mjs';
 import { analyzeUri, auditRedirectUri } from './uri.mjs';
-import { containsSensitiveParameter, finishAudit, makeFinding, validateOptionsObject } from './util.mjs';
+import { containsSensitiveParameter, finishAudit, makeFinding, percentDecode, validateOptionsObject } from './util.mjs';
 
 const IMPLICIT_RESPONSE_TYPES = new Set(['token', 'id_token', 'id_token token', 'token id_token']);
 const SECRET_CALLBACK_KEYS = Object.freeze(['access_token', 'id_token', 'refresh_token', 'client_secret', 'code_verifier', 'password', 'assertion', 'token']);
@@ -40,8 +40,26 @@ const TOKEN_REQUEST_OPTION_KEYS = Object.freeze([
   'expectedScope'
 ]);
 
+const REQUEST_URI_PATTERN = /^urn:[A-Za-z0-9][A-Za-z0-9-]{1,30}:[A-Za-z0-9._~:-]{8,512}$/u;
 const VISIBLE_ASCII = /^[\x21-\x7E]+$/u;
 const SCOPE_TOKEN = /^[!#-\[\]-~]+$/u;
+
+function hasOption(options, name) {
+  return Object.prototype.hasOwnProperty.call(options, name);
+}
+
+function validateScopeOptions(options, caller) {
+  for (const key of ['allowedScopes', 'deniedScopes']) {
+    if (options[key] !== undefined && !Array.isArray(options[key])) {
+      throw new OAuthCageError(CODE.INVALID_OPTIONS, caller + ' scope lists must be arrays', { field: key });
+    }
+  }
+  for (const key of ['requestedScope', 'expectedScope']) {
+    if (options[key] !== undefined && typeof options[key] !== 'string') {
+      throw new OAuthCageError(CODE.INVALID_OPTIONS, caller + ' scope text must be a string', { field: key });
+    }
+  }
+}
 
 function parameterNames(values) {
   return Object.keys(values);
@@ -202,6 +220,20 @@ function compareIssuer(actual, expected, policy, findings) {
   }
 }
 
+function decodedNames(text) {
+  const names = new Set();
+  for (const piece of text.split('&')) {
+    const rawName = piece.split('=', 1)[0];
+    if (rawName.length > 128) continue;
+    try {
+      names.add(percentDecode(rawName, { plusAsSpace: true }));
+    } catch {
+      continue;
+    }
+  }
+  return names;
+}
+
 function scanReferer(referer, policy, findings) {
   if (referer === undefined) return;
   if (typeof referer !== 'string') {
@@ -209,11 +241,9 @@ function scanReferer(referer, policy, findings) {
     return;
   }
   const split = splitUrlParameters(referer, policy, 'referer');
-  const sources = [];
-  if (split.query !== null) sources.push(parseParameterString(split.query, policy, 'referer query'));
-  if (split.fragment !== null) sources.push(parseParameterString(split.fragment, policy, 'referer fragment'));
-  for (const parsed of sources) {
-    for (const name of Object.keys(parsed.values)) {
+  for (const source of [split.query, split.fragment]) {
+    if (source === null) continue;
+    for (const name of decodedNames(source)) {
       if (SECRET_CALLBACK_KEYS.includes(name) || name === 'code') {
         findings.push(makeFinding(CODE.SECRET_IN_REFERER, 'sensitive OAuth material appears in a Referer header', 'referer', OAUTHCAGE_SEVERITY.CRITICAL));
       }
@@ -223,6 +253,7 @@ function scanReferer(referer, policy, findings) {
 
 export function auditAuthRequest(input, options = {}) {
   const checkedOptions = validateOptionsObject(options, AUTH_REQUEST_OPTION_KEYS, 'auditAuthRequest');
+  validateScopeOptions(checkedOptions, 'auditAuthRequest');
   const policy = resolvePolicy(checkedOptions, 'auditAuthRequest');
   const parsed = parseInput(input, policy, 'authorization request');
   const findings = parsed.findings.slice();
@@ -231,9 +262,11 @@ export function auditAuthRequest(input, options = {}) {
     findings.push(makeFinding(CODE.RESPONSE_MODE_DENIED, 'authorization request URL must not carry response parameters in a fragment', 'fragment'));
   }
 
+  const requestUri = firstValue(values, 'request_uri');
+  const pushed = policy.requirePar && requestUri !== undefined && REQUEST_URI_PATTERN.test(requestUri);
   const responseType = firstValue(values, 'response_type');
   if (responseType === undefined) {
-    findings.push(makeFinding(CODE.RESPONSE_TYPE_REQUIRED, 'authorization request requires response_type', 'response_type'));
+    if (!pushed) findings.push(makeFinding(CODE.RESPONSE_TYPE_REQUIRED, 'authorization request requires response_type', 'response_type'));
   } else if (IMPLICIT_RESPONSE_TYPES.has(responseType) || /(?:^| )(?:token|id_token)(?: |$)/u.test(responseType)) {
     findings.push(makeFinding(CODE.IMPLICIT_GRANT_DENIED, 'implicit and hybrid token response types are denied by RFC 9700 policy', 'response_type', OAUTHCAGE_SEVERITY.CRITICAL));
   } else if (!policy.allowedResponseTypes.includes(responseType)) {
@@ -243,7 +276,7 @@ export function auditAuthRequest(input, options = {}) {
   validateClientId(values, findings, true, 'authorization request');
   const redirectUri = firstValue(values, 'redirect_uri');
   if (redirectUri === undefined) {
-    findings.push(makeFinding(CODE.REDIRECT_INVALID, 'authorization request requires redirect_uri', 'redirect_uri'));
+    if (!pushed) findings.push(makeFinding(CODE.REDIRECT_INVALID, 'authorization request requires redirect_uri', 'redirect_uri'));
   } else {
     auditRedirectValue(redirectUri, checkedOptions, policy, findings, 'redirect_uri');
   }
@@ -252,7 +285,7 @@ export function auditAuthRequest(input, options = {}) {
 
   const state = firstValue(values, 'state');
   if (state === undefined) {
-    if (policy.requireState) findings.push(makeFinding(CODE.STATE_REQUIRED, 'authorization request requires a high entropy state value', 'state', OAUTHCAGE_SEVERITY.CRITICAL));
+    if (policy.requireState && !pushed) findings.push(makeFinding(CODE.STATE_REQUIRED, 'authorization request requires a high entropy state value', 'state', OAUTHCAGE_SEVERITY.CRITICAL));
   } else {
     validateShape((value) => validateStateShape(value, policy.minStateLength), state, 'state', findings);
   }
@@ -262,7 +295,7 @@ export function auditAuthRequest(input, options = {}) {
   const challenge = firstValue(values, 'code_challenge');
   const challengeMethod = firstValue(values, 'code_challenge_method');
   if (challenge === undefined) {
-    if (policy.requirePkce) findings.push(makeFinding(CODE.PKCE_REQUIRED, 'authorization code flow requires an S256 PKCE challenge', 'code_challenge', OAUTHCAGE_SEVERITY.CRITICAL));
+    if (policy.requirePkce && !pushed) findings.push(makeFinding(CODE.PKCE_REQUIRED, 'authorization code flow requires an S256 PKCE challenge', 'code_challenge', OAUTHCAGE_SEVERITY.CRITICAL));
   } else {
     validateChallengeShape(challenge, challengeMethod, findings);
   }
@@ -270,15 +303,14 @@ export function auditAuthRequest(input, options = {}) {
     findings.push(makeFinding(CODE.PKCE_INVALID_CHALLENGE, 'code_challenge_method without code_challenge is invalid', 'code_challenge_method'));
   }
 
-  const requestUri = firstValue(values, 'request_uri');
   if (policy.requirePar && requestUri === undefined) {
     findings.push(makeFinding(CODE.PAR_REQUIRED, 'confidential client policy requires a pushed authorization request URI', 'request_uri'));
   }
-  if (requestUri !== undefined && (!/^urn:[A-Za-z0-9][A-Za-z0-9-]{1,30}:[A-Za-z0-9._~:-]{8,512}$/u.test(requestUri))) {
+  if (requestUri !== undefined && !REQUEST_URI_PATTERN.test(requestUri)) {
     findings.push(makeFinding(CODE.REQUEST_URI_INVALID, 'request_uri must be a bounded opaque URN', 'request_uri'));
   }
   const responseMode = firstValue(values, 'response_mode');
-  if (responseMode === 'fragment') {
+  if (responseMode !== undefined && /^fragment(?:\.|$)/u.test(responseMode)) {
     findings.push(makeFinding(CODE.RESPONSE_MODE_DENIED, 'fragment response mode is denied', 'response_mode', OAUTHCAGE_SEVERITY.CRITICAL));
   }
   scanSensitiveKeys(values, 'authorization request', findings, true);
@@ -293,6 +325,7 @@ export function auditAuthRequest(input, options = {}) {
 
 export function auditCallback(input, options = {}) {
   const checkedOptions = validateOptionsObject(options, CALLBACK_OPTION_KEYS, 'auditCallback');
+  validateScopeOptions(checkedOptions, 'auditCallback');
   const policy = resolvePolicy(checkedOptions, 'auditCallback');
   const parsed = parseInput(input, policy, 'authorization callback');
   const findings = parsed.findings.slice();
@@ -333,6 +366,8 @@ export function auditCallback(input, options = {}) {
     } catch (shapeError) {
       findings.push(errorFinding(shapeError, 'state', CODE.STATE_MISMATCH));
     }
+  } else if (hasOption(checkedOptions, 'expectedState')) {
+    findings.push(makeFinding(CODE.STATE_MISMATCH, 'expectedState was supplied without a string value', 'expectedState', OAUTHCAGE_SEVERITY.CRITICAL));
   } else {
     validateShape((value) => validateStateShape(value, policy.minStateLength), state, 'state', findings);
   }
@@ -348,7 +383,7 @@ export function auditCallback(input, options = {}) {
       findings.push(makeFinding(CODE.ISSUER_REQUIRED, 'RFC 9207 issuer parameter is required on the callback', 'iss', OAUTHCAGE_SEVERITY.CRITICAL));
     }
   } else if (typeof checkedOptions.expectedIssuer !== 'string' || checkedOptions.expectedIssuer.length === 0) {
-    if (policy.requireIssuerInCallback) {
+    if (policy.requireIssuerInCallback || hasOption(checkedOptions, 'expectedIssuer')) {
       findings.push(makeFinding(CODE.ISSUER_EXPECTED_REQUIRED, 'an expected issuer is required to validate RFC 9207 iss', 'expectedIssuer'));
     }
   } else {
@@ -371,8 +406,9 @@ export function auditCallback(input, options = {}) {
 
 export function auditTokenRequest(input, options = {}) {
   const checkedOptions = validateOptionsObject(options, TOKEN_REQUEST_OPTION_KEYS, 'auditTokenRequest');
+  validateScopeOptions(checkedOptions, 'auditTokenRequest');
   const policy = resolvePolicy(checkedOptions, 'auditTokenRequest');
-  const parsed = parseInput(input, policy, 'token request');
+  const parsed = parseParameters(input, policy, 'token request');
   const findings = parsed.findings.slice();
   const values = parsed.values;
 
@@ -403,7 +439,7 @@ export function auditTokenRequest(input, options = {}) {
     }
     const verifier = firstValue(values, 'code_verifier');
     if (verifier === undefined) {
-      if (policy.requirePkce) findings.push(makeFinding(CODE.PKCE_REQUIRED, 'authorization code token request requires a PKCE verifier', 'code_verifier', OAUTHCAGE_SEVERITY.CRITICAL));
+      if (policy.requirePkce || typeof checkedOptions.expectedCodeChallenge === 'string') findings.push(makeFinding(CODE.PKCE_REQUIRED, 'authorization code token request requires a PKCE verifier', 'code_verifier', OAUTHCAGE_SEVERITY.CRITICAL));
     } else {
       validateShape(validatePkceVerifierShape, verifier, 'code_verifier', findings);
       if (typeof checkedOptions.expectedCodeChallenge === 'string') {
@@ -412,6 +448,8 @@ export function auditTokenRequest(input, options = {}) {
         } catch (pkceError) {
           findings.push(errorFinding(pkceError, 'code_verifier', CODE.PKCE_MISMATCH));
         }
+      } else if (hasOption(checkedOptions, 'expectedCodeChallenge')) {
+        findings.push(makeFinding(CODE.PKCE_INVALID_CHALLENGE, 'expectedCodeChallenge was supplied without a string value', 'expectedCodeChallenge', OAUTHCAGE_SEVERITY.CRITICAL));
       }
     }
   }

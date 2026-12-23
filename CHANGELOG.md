@@ -1,5 +1,23 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- Hosts are checked as an IPv4 address and as an internal name again after IDNA mapping, and DNS names with a numeric label no longer fail.
+- `3fff::/20` and `192.88.99.0/24` count as special purpose ranges.
+- A supplied expected state, issuer, or code challenge that is not a string fails the audit. Scope options of the wrong type throw.
+- A stored code challenge requires a verifier under every policy.
+- Token request bodies are always read whole, and callback parameters with a question mark in a value are read correctly.
+- Referer checks look at every parameter name, whatever the value holds.
+- `response_mode=fragment.jwt` is refused like `fragment`.
+- Policies with `requirePar` accept a pushed request that carries only `client_id` and `request_uri`.
+- Repeated and sequential state values are recognized at any length.
+- The Arabic letter mark is treated as a bidi control.
+- Redirect options given beside a custom policy keep the rest of that policy.
+- Registration, device authorization, and backchannel authentication endpoints in discovery metadata are audited.
+- The CLI refuses a repeated single value option.
+
 ## 1.0.0
 
 Initial release.

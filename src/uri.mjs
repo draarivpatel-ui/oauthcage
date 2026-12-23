@@ -152,6 +152,10 @@ function canonicalHost(hostText, bracketed, field, findings) {
     return null;
   }
   const lower = ascii.toLowerCase();
+  if (parseIpv4Like(lower) !== null) {
+    findings.push(makeFinding(CODE.REDIRECT_HOST_INVALID, field + ' host uses an ambiguous IPv4 representation', field));
+    return null;
+  }
   const labels = lower.endsWith('.') ? lower.slice(0, -1).split('.') : lower.split('.');
   if (labels.some((label) => label.length === 0 || label.length > 63 || !/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/u.test(label))) {
     findings.push(makeFinding(CODE.REDIRECT_HOST_INVALID, field + ' host is not a valid DNS name', field));
@@ -167,7 +171,7 @@ function canonicalizeComponent(text, context, field, findings) {
     if (/[\u0000-\u001F\u007F-\u009F]/u.test(fullyDecoded)) {
       findings.push(makeFinding(CODE.CONTROL_CHARACTER, field + ' contains an encoded control character', field));
     }
-    if (/[\u00AD\u200B-\u200F\u202A-\u202E\u2066-\u2069\uFEFF]/u.test(fullyDecoded)) {
+    if (/[\u00AD\u061C\u200B-\u200F\u202A-\u202E\u2066-\u2069\uFEFF]/u.test(fullyDecoded)) {
       findings.push(makeFinding(CODE.BIDI_CONTROL, field + ' contains an encoded hidden or bidi character', field));
     }
   } catch {
@@ -240,7 +244,7 @@ function scanPath(path, field, findings) {
     if (/[\u0000-\u001F\u007F-\u009F]/u.test(decoded)) {
       findings.push(makeFinding(CODE.CONTROL_CHARACTER, field + ' path contains an encoded control character', field));
     }
-    if (/[\u202A-\u202E\u2066-\u2069\u200E\u200F]/u.test(decoded)) {
+    if (/[\u061C\u202A-\u202E\u2066-\u2069\u200E\u200F]/u.test(decoded)) {
       findings.push(makeFinding(CODE.BIDI_CONTROL, field + ' path contains an encoded bidirectional control', field));
     }
   }
@@ -266,7 +270,7 @@ function scanQuery(query, field, findings) {
     if (/[\u0000-\u001F\u007F-\u009F]/u.test(decodedPiece)) {
       findings.push(makeFinding(CODE.CONTROL_CHARACTER, field + ' query contains an encoded control character', field));
     }
-    if (/[\u202A-\u202E\u2066-\u2069\u200E\u200F]/u.test(decodedPiece)) {
+    if (/[\u061C\u202A-\u202E\u2066-\u2069\u200E\u200F]/u.test(decodedPiece)) {
       findings.push(makeFinding(CODE.BIDI_CONTROL, field + ' query contains an encoded bidirectional control', field));
     }
     if (SENSITIVE_PARAMETER_NAMES.includes(name) || name === 'code') {
@@ -370,7 +374,8 @@ function effectivePolicy(options, caller) {
   const base = resolvePolicy(options, caller);
   const patch = directPolicyOverrides(options);
   if (!patch) return base;
-  return createOAuthPolicy(base.name, patch);
+  const { name, ...fields } = base;
+  return createOAuthPolicy(name, { ...fields, ...patch });
 }
 
 

@@ -1,7 +1,7 @@
 /* Offline IPv4, IPv6, transition-encoding, and SSRF-sensitive range analysis. */
 
 function numericTokenKind(token) {
-  if (/^0[xX][0-9A-Fa-f]+$/u.test(token)) return 'hex';
+  if (/^0[xX][0-9A-Fa-f]*$/u.test(token)) return 'hex';
   if (/^0[0-7]+$/u.test(token) && token.length > 1) return 'octal';
   if (/^[0-9]+$/u.test(token)) return 'decimal';
   return null;
@@ -10,7 +10,7 @@ function numericTokenKind(token) {
 function parseNumericToken(token) {
   const kind = numericTokenKind(token);
   if (kind === null) return null;
-  if (kind === 'hex') return { value: BigInt('0x' + token.slice(2)), kind };
+  if (kind === 'hex') return { value: BigInt('0x0' + token.slice(2)), kind };
   if (kind === 'octal') return { value: BigInt(Number.parseInt(token, 8)), kind: 'octal' };
   return { value: BigInt(token), kind: 'decimal' };
 }
@@ -30,19 +30,12 @@ export function ipv4BytesToString(bytes) {
 
 export function parseIpv4Like(text) {
   if (typeof text !== 'string' || text.length === 0 || text.length > 255 || /[\s%]/u.test(text)) return null;
-  if (text.endsWith('.')) {
-    const beforeDot = text.slice(0, -1).split('.');
-    if (beforeDot.some((piece) => numericTokenKind(piece) !== null)) {
-      return { valid: false, numericLike: true, obfuscated: true, reason: 'trailing-dot' };
-    }
-    return null;
-  }
-  const pieces = text.split('.');
-  if (pieces.length < 1 || pieces.length > 4 || pieces.some((piece) => piece.length === 0)) {
-    return pieces.some((piece) => numericTokenKind(piece) !== null) ? { valid: false, numericLike: true, obfuscated: true, reason: 'malformed-numeric' } : null;
-  }
+  const trailingDot = text.endsWith('.');
+  const pieces = (trailingDot ? text.slice(0, -1) : text).split('.');
   const numericKinds = pieces.map(numericTokenKind);
-  if (numericKinds.some((kind) => kind === null)) return null;
+  if (numericKinds[numericKinds.length - 1] === null) return null;
+  if (trailingDot) return { valid: false, numericLike: true, obfuscated: true, reason: 'trailing-dot' };
+  if (pieces.length > 4 || numericKinds.includes(null)) return { valid: false, numericLike: true, obfuscated: true, reason: 'malformed-numeric' };
   const widths = pieces.length === 4 ? [8, 8, 8, 8] : pieces.length === 3 ? [8, 8, 16] : pieces.length === 2 ? [8, 24] : [32];
   let integer = 0n;
   let overflow = false;
@@ -89,6 +82,7 @@ export function ipv4Scope(bytes) {
   if (a === 203 && b === 0 && c === 113) return 'documentation';
   if (a >= 224 && a <= 239) return 'multicast';
   if (a >= 240) return 'reserved';
+  if (a === 192 && b === 88 && c === 99) return 'reserved';
   if (a === 192 && b === 0 && c === 0) return 'protocol';
   return 'public';
 }
@@ -194,6 +188,7 @@ export function ipv6Analysis(groups) {
   if ((groups[0] & 0xff00) === 0xff00) return { scope: 'multicast', tunnel: null, embeddedIpv4: null };
   if (groups[0] === 0x2001 && (groups[1] & 0xff00) === 0x0d00 && groups[1] !== 0x0db8) return { scope: 'protocol', tunnel: null, embeddedIpv4: null };
   if (groups[0] === 0x2001 && groups[1] === 0x0db8) return { scope: 'documentation', tunnel: null, embeddedIpv4: null };
+  if (groups[0] === 0x3fff && groups[1] < 0x1000) return { scope: 'documentation', tunnel: null, embeddedIpv4: null };
   if (groups[0] === 0x2001 && (groups[1] & 0xfe00) === 0) return { scope: 'protocol', tunnel: null, embeddedIpv4: null };
   if (groups[0] === 0x0100 && groups.slice(1).every((group) => group === 0)) return { scope: 'discard', tunnel: null, embeddedIpv4: null };
   if (groups[0] < 0x2000 || groups[0] >= 0x4000) return { scope: 'reserved', tunnel: null, embeddedIpv4: null };

@@ -77,6 +77,7 @@ function parseArgs(argv) {
       value = argv[index];
     }
     if (Object.prototype.hasOwnProperty.call(options, key)) {
+      if (key !== 'registered') throw new CliUsageError('option --' + key + ' can be given only once');
       if (!Array.isArray(options[key])) options[key] = [options[key]];
       options[key].push(value);
     } else {
