@@ -164,7 +164,7 @@ const __oauthcageModule1 = (() => {
 /* Offline IPv4, IPv6, transition-encoding, and SSRF-sensitive range analysis. */
 
 function numericTokenKind(token) {
-  if (/^0[xX][0-9A-Fa-f]+$/u.test(token)) return 'hex';
+  if (/^0[xX][0-9A-Fa-f]*$/u.test(token)) return 'hex';
   if (/^0[0-7]+$/u.test(token) && token.length > 1) return 'octal';
   if (/^[0-9]+$/u.test(token)) return 'decimal';
   return null;
@@ -173,7 +173,7 @@ function numericTokenKind(token) {
 function parseNumericToken(token) {
   const kind = numericTokenKind(token);
   if (kind === null) return null;
-  if (kind === 'hex') return { value: BigInt('0x' + token.slice(2)), kind };
+  if (kind === 'hex') return { value: BigInt('0x0' + token.slice(2)), kind };
   if (kind === 'octal') return { value: BigInt(Number.parseInt(token, 8)), kind: 'octal' };
   return { value: BigInt(token), kind: 'decimal' };
 }
@@ -193,19 +193,12 @@ function ipv4BytesToString(bytes) {
 
 function parseIpv4Like(text) {
   if (typeof text !== 'string' || text.length === 0 || text.length > 255 || /[\s%]/u.test(text)) return null;
-  if (text.endsWith('.')) {
-    const beforeDot = text.slice(0, -1).split('.');
-    if (beforeDot.some((piece) => numericTokenKind(piece) !== null)) {
-      return { valid: false, numericLike: true, obfuscated: true, reason: 'trailing-dot' };
-    }
-    return null;
-  }
-  const pieces = text.split('.');
-  if (pieces.length < 1 || pieces.length > 4 || pieces.some((piece) => piece.length === 0)) {
-    return pieces.some((piece) => numericTokenKind(piece) !== null) ? { valid: false, numericLike: true, obfuscated: true, reason: 'malformed-numeric' } : null;
-  }
+  const trailingDot = text.endsWith('.');
+  const pieces = (trailingDot ? text.slice(0, -1) : text).split('.');
   const numericKinds = pieces.map(numericTokenKind);
-  if (numericKinds.some((kind) => kind === null)) return null;
+  if (numericKinds[numericKinds.length - 1] === null) return null;
+  if (trailingDot) return { valid: false, numericLike: true, obfuscated: true, reason: 'trailing-dot' };
+  if (pieces.length > 4 || numericKinds.includes(null)) return { valid: false, numericLike: true, obfuscated: true, reason: 'malformed-numeric' };
   const widths = pieces.length === 4 ? [8, 8, 8, 8] : pieces.length === 3 ? [8, 8, 16] : pieces.length === 2 ? [8, 24] : [32];
   let integer = 0n;
   let overflow = false;
@@ -252,6 +245,7 @@ function ipv4Scope(bytes) {
   if (a === 203 && b === 0 && c === 113) return 'documentation';
   if (a >= 224 && a <= 239) return 'multicast';
   if (a >= 240) return 'reserved';
+  if (a === 192 && b === 88 && c === 99) return 'reserved';
   if (a === 192 && b === 0 && c === 0) return 'protocol';
   return 'public';
 }
@@ -357,6 +351,7 @@ function ipv6Analysis(groups) {
   if ((groups[0] & 0xff00) === 0xff00) return { scope: 'multicast', tunnel: null, embeddedIpv4: null };
   if (groups[0] === 0x2001 && (groups[1] & 0xff00) === 0x0d00 && groups[1] !== 0x0db8) return { scope: 'protocol', tunnel: null, embeddedIpv4: null };
   if (groups[0] === 0x2001 && groups[1] === 0x0db8) return { scope: 'documentation', tunnel: null, embeddedIpv4: null };
+  if (groups[0] === 0x3fff && groups[1] < 0x1000) return { scope: 'documentation', tunnel: null, embeddedIpv4: null };
   if (groups[0] === 0x2001 && (groups[1] & 0xfe00) === 0) return { scope: 'protocol', tunnel: null, embeddedIpv4: null };
   if (groups[0] === 0x0100 && groups.slice(1).every((group) => group === 0)) return { scope: 'discard', tunnel: null, embeddedIpv4: null };
   if (groups[0] < 0x2000 || groups[0] >= 0x4000) return { scope: 'reserved', tunnel: null, embeddedIpv4: null };
@@ -389,7 +384,7 @@ const { createHash, timingSafeEqual } = require("node:crypto");
 /* Shared validation, freezing, constant-time comparison, and encoding helpers. */
 
 const CONTROL_CHARACTER_PATTERN = /[\u0000-\u001F\u007F-\u009F]/u;
-const BIDI_OR_INVISIBLE_PATTERN = /[\u00AD\u200B-\u200F\u202A-\u202E\u2066-\u2069\uFEFF]/u;
+const BIDI_OR_INVISIBLE_PATTERN = /[\u00AD\u061C\u200B-\u200F\u202A-\u202E\u2066-\u2069\uFEFF]/u;
 const WHITESPACE_PATTERN = /\s/u;
 const SENSITIVE_PARAMETER_NAMES = Object.freeze([
   'access_token',
@@ -485,6 +480,7 @@ function firstUnsafeCharacter(text) {
     if (code <= 0x1F || (code >= 0x7F && code <= 0x9F)) return { kind: 'control', index };
     if (
       code === 0x00AD ||
+      code === 0x061C ||
       (code >= 0x200B && code <= 0x200F) ||
       (code >= 0x202A && code <= 0x202E) ||
       (code >= 0x2066 && code <= 0x2069) ||
@@ -569,31 +565,24 @@ function timingSafeStringEqual(left, right) {
 }
 
 function repeatedChunkPattern(value) {
-  for (let width = 1; width <= 12; width += 1) {
-    if (value.length % width !== 0) continue;
-    const chunk = value.slice(0, width);
-    let repeats = true;
-    for (let index = width; index < value.length; index += width) {
-      if (value.slice(index, index + width) !== chunk) {
-        repeats = false;
-        break;
-      }
-    }
-    if (repeats) return true;
+  for (let width = 1; width <= value.length / 2; width += 1) {
+    let index = width;
+    while (index < value.length && value[index] === value[index - width]) index += 1;
+    if (index === value.length) return true;
   }
   return false;
 }
 
 function sequentialCharacters(value) {
   if (value.length < 4) return false;
-  let ascending = true;
-  let descending = true;
+  let ascending = 0;
+  let descending = 0;
   for (let index = 1; index < value.length; index += 1) {
     const difference = value.charCodeAt(index) - value.charCodeAt(index - 1);
-    if (difference !== 1) ascending = false;
-    if (difference !== -1) descending = false;
+    if (difference === 1) ascending += 1;
+    if (difference === -1) descending += 1;
   }
-  return ascending || descending;
+  return Math.max(ascending, descending) > (value.length - 1) / 2;
 }
 
 function predictableToken(value) {
@@ -662,6 +651,7 @@ function neutralizeTerminal(text) {
       codePoint <= 0x1F ||
       (codePoint >= 0x7F && codePoint <= 0x9F) ||
       codePoint === 0x00AD ||
+      codePoint === 0x061C ||
       (codePoint >= 0x200B && codePoint <= 0x200F) ||
       (codePoint >= 0x2028 && codePoint <= 0x202E) ||
       (codePoint >= 0x2066 && codePoint <= 0x2069) ||
@@ -1154,6 +1144,10 @@ function canonicalHost(hostText, bracketed, field, findings) {
     return null;
   }
   const lower = ascii.toLowerCase();
+  if (parseIpv4Like(lower) !== null) {
+    findings.push(makeFinding(CODE.REDIRECT_HOST_INVALID, field + ' host uses an ambiguous IPv4 representation', field));
+    return null;
+  }
   const labels = lower.endsWith('.') ? lower.slice(0, -1).split('.') : lower.split('.');
   if (labels.some((label) => label.length === 0 || label.length > 63 || !/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/u.test(label))) {
     findings.push(makeFinding(CODE.REDIRECT_HOST_INVALID, field + ' host is not a valid DNS name', field));
@@ -1169,7 +1163,7 @@ function canonicalizeComponent(text, context, field, findings) {
     if (/[\u0000-\u001F\u007F-\u009F]/u.test(fullyDecoded)) {
       findings.push(makeFinding(CODE.CONTROL_CHARACTER, field + ' contains an encoded control character', field));
     }
-    if (/[\u00AD\u200B-\u200F\u202A-\u202E\u2066-\u2069\uFEFF]/u.test(fullyDecoded)) {
+    if (/[\u00AD\u061C\u200B-\u200F\u202A-\u202E\u2066-\u2069\uFEFF]/u.test(fullyDecoded)) {
       findings.push(makeFinding(CODE.BIDI_CONTROL, field + ' contains an encoded hidden or bidi character', field));
     }
   } catch {
@@ -1242,7 +1236,7 @@ function scanPath(path, field, findings) {
     if (/[\u0000-\u001F\u007F-\u009F]/u.test(decoded)) {
       findings.push(makeFinding(CODE.CONTROL_CHARACTER, field + ' path contains an encoded control character', field));
     }
-    if (/[\u202A-\u202E\u2066-\u2069\u200E\u200F]/u.test(decoded)) {
+    if (/[\u061C\u202A-\u202E\u2066-\u2069\u200E\u200F]/u.test(decoded)) {
       findings.push(makeFinding(CODE.BIDI_CONTROL, field + ' path contains an encoded bidirectional control', field));
     }
   }
@@ -1268,7 +1262,7 @@ function scanQuery(query, field, findings) {
     if (/[\u0000-\u001F\u007F-\u009F]/u.test(decodedPiece)) {
       findings.push(makeFinding(CODE.CONTROL_CHARACTER, field + ' query contains an encoded control character', field));
     }
-    if (/[\u202A-\u202E\u2066-\u2069\u200E\u200F]/u.test(decodedPiece)) {
+    if (/[\u061C\u202A-\u202E\u2066-\u2069\u200E\u200F]/u.test(decodedPiece)) {
       findings.push(makeFinding(CODE.BIDI_CONTROL, field + ' query contains an encoded bidirectional control', field));
     }
     if (SENSITIVE_PARAMETER_NAMES.includes(name) || name === 'code') {
@@ -1372,7 +1366,8 @@ function effectivePolicy(options, caller) {
   const base = resolvePolicy(options, caller);
   const patch = directPolicyOverrides(options);
   if (!patch) return base;
-  return createOAuthPolicy(base.name, patch);
+  const { name, ...fields } = base;
+  return createOAuthPolicy(name, { ...fields, ...patch });
 }
 
 
@@ -1445,6 +1440,9 @@ const ENDPOINT_KEYS = Object.freeze([
   'revocation_endpoint',
   'pushed_authorization_request_endpoint',
   'introspection_endpoint',
+  'registration_endpoint',
+  'device_authorization_endpoint',
+  'backchannel_authentication_endpoint',
   'end_session_endpoint'
 ]);
 const REQUIRED_ENDPOINT_KEYS = Object.freeze(['authorization_endpoint', 'token_endpoint', 'jwks_uri']);
@@ -1572,11 +1570,14 @@ function auditHost(parts, policy, field, findings) {
     return { hostKind: 'ipv4', ipScope: scope, tunnel: null };
   }
 
-  const normalized = host.endsWith('.') ? host.slice(0, -1) : host;
-  if (internalHostname(normalized)) {
+  const ascii = domainToASCII(host);
+  if (parseIpv4Like(ascii) !== null) {
+    findings.push(makeFinding(CODE.ENDPOINT_IP_OBFUSCATED, field + ' uses an ambiguous decimal, octal, hexadecimal, or shorthand IPv4 form', field, OAUTHCAGE_SEVERITY.CRITICAL));
+    return { hostKind: 'ipv4', ipScope: 'obfuscated', tunnel: null };
+  }
+  if (internalHostname(host) || (ascii.length > 0 && internalHostname(ascii))) {
     findings.push(makeFinding(CODE.ENDPOINT_INTERNAL_HOST, field + ' targets localhost, a single-label, .local, or .internal name', field, OAUTHCAGE_SEVERITY.CRITICAL));
   }
-  const ascii = domainToASCII(host);
   if (ascii.length === 0 || ascii.length > 253) {
     findings.push(makeFinding(CODE.ENDPOINT_HOST_INVALID, field + ' host is not a valid DNS name', field));
   } else {
@@ -2195,7 +2196,7 @@ function parseParameterString(text, policy, field) {
       findings.push(makeFinding(CODE.CONTROL_CHARACTER, field + ' contains a control character in a parameter value', field));
       continue;
     }
-    if (/[\u00AD\u200B-\u200F\u202A-\u202E\u2066-\u2069\uFEFF]/u.test(value)) {
+    if (/[\u00AD\u061C\u200B-\u200F\u202A-\u202E\u2066-\u2069\uFEFF]/u.test(value)) {
       findings.push(makeFinding(CODE.BIDI_CONTROL, field + ' contains a hidden or bidi character in a parameter value', field));
       continue;
     }
@@ -2267,7 +2268,7 @@ function parseParameterObject(input, policy, field) {
         findings.push(makeFinding(CODE.CONTROL_CHARACTER, field + ' contains a control character in a parameter value', field));
         continue;
       }
-      if (/[\u00AD\u200B-\u200F\u202A-\u202E\u2066-\u2069\uFEFF]/u.test(item)) {
+      if (/[\u00AD\u061C\u200B-\u200F\u202A-\u202E\u2066-\u2069\uFEFF]/u.test(item)) {
         findings.push(makeFinding(CODE.BIDI_CONTROL, field + ' contains a hidden or bidi character in a parameter value', field));
         continue;
       }
@@ -2299,17 +2300,19 @@ function splitUrlParameters(input, policy, field) {
     if (shorthandHash === -1) return { base: null, query: shorthand, fragment: null, findings };
     return { base: null, query: shorthand.slice(0, shorthandHash), fragment: shorthand.slice(shorthandHash + 1), findings };
   }
+  const prefix = text.split('?', 1)[0];
+  const isUrl = !prefix.includes('&') && (!prefix.includes('=') || /^(?:[A-Za-z][A-Za-z0-9+.-]*:|\/)/u.test(prefix));
   const hash = text.indexOf('#');
   let fragment = null;
   if (hash !== -1) {
     fragment = text.slice(hash + 1);
     text = text.slice(0, hash);
   }
-  const question = text.indexOf('?');
+  const question = isUrl ? text.indexOf('?') : -1;
   if (question !== -1) {
     return { base: text.slice(0, question), query: text.slice(question + 1), fragment, findings };
   }
-  if (/^[A-Za-z][A-Za-z0-9+.-]*:/u.test(text)) {
+  if (isUrl && /^[A-Za-z][A-Za-z0-9+.-]*:/u.test(text)) {
     return { base: text, query: null, fragment, findings };
   }
   return { base: null, query: text, fragment, findings };
@@ -2333,11 +2336,11 @@ return __exports;
 
 const __oauthcageModule8 = (() => {
 const { CODE, OAuthCageError, OAUTHCAGE_SEVERITY } = __oauthcageModule0;
-const { firstValue, hasParameter, parseParameterObject, parseParameterString, splitUrlParameters } = __oauthcageModule7;
+const { firstValue, hasParameter, parseParameterObject, parseParameters, parseParameterString, splitUrlParameters } = __oauthcageModule7;
 const { resolvePolicy } = __oauthcageModule3;
 const { validateNonceShape, validatePkceVerifierShape, validateStateShape, verifyPkce, verifyState } = __oauthcageModule6;
 const { analyzeUri, auditRedirectUri } = __oauthcageModule4;
-const { containsSensitiveParameter, finishAudit, makeFinding, validateOptionsObject } = __oauthcageModule2;
+const { containsSensitiveParameter, finishAudit, makeFinding, percentDecode, validateOptionsObject } = __oauthcageModule2;
 /* OAuth 2.0 authorization request, callback, token request, and RFC 9207 mix-up defenses. */
 
 const IMPLICIT_RESPONSE_TYPES = new Set(['token', 'id_token', 'id_token token', 'token id_token']);
@@ -2373,8 +2376,26 @@ const TOKEN_REQUEST_OPTION_KEYS = Object.freeze([
   'expectedScope'
 ]);
 
+const REQUEST_URI_PATTERN = /^urn:[A-Za-z0-9][A-Za-z0-9-]{1,30}:[A-Za-z0-9._~:-]{8,512}$/u;
 const VISIBLE_ASCII = /^[\x21-\x7E]+$/u;
 const SCOPE_TOKEN = /^[!#-\[\]-~]+$/u;
+
+function hasOption(options, name) {
+  return Object.prototype.hasOwnProperty.call(options, name);
+}
+
+function validateScopeOptions(options, caller) {
+  for (const key of ['allowedScopes', 'deniedScopes']) {
+    if (options[key] !== undefined && !Array.isArray(options[key])) {
+      throw new OAuthCageError(CODE.INVALID_OPTIONS, caller + ' scope lists must be arrays', { field: key });
+    }
+  }
+  for (const key of ['requestedScope', 'expectedScope']) {
+    if (options[key] !== undefined && typeof options[key] !== 'string') {
+      throw new OAuthCageError(CODE.INVALID_OPTIONS, caller + ' scope text must be a string', { field: key });
+    }
+  }
+}
 
 function parameterNames(values) {
   return Object.keys(values);
@@ -2535,6 +2556,20 @@ function compareIssuer(actual, expected, policy, findings) {
   }
 }
 
+function decodedNames(text) {
+  const names = new Set();
+  for (const piece of text.split('&')) {
+    const rawName = piece.split('=', 1)[0];
+    if (rawName.length > 128) continue;
+    try {
+      names.add(percentDecode(rawName, { plusAsSpace: true }));
+    } catch {
+      continue;
+    }
+  }
+  return names;
+}
+
 function scanReferer(referer, policy, findings) {
   if (referer === undefined) return;
   if (typeof referer !== 'string') {
@@ -2542,11 +2577,9 @@ function scanReferer(referer, policy, findings) {
     return;
   }
   const split = splitUrlParameters(referer, policy, 'referer');
-  const sources = [];
-  if (split.query !== null) sources.push(parseParameterString(split.query, policy, 'referer query'));
-  if (split.fragment !== null) sources.push(parseParameterString(split.fragment, policy, 'referer fragment'));
-  for (const parsed of sources) {
-    for (const name of Object.keys(parsed.values)) {
+  for (const source of [split.query, split.fragment]) {
+    if (source === null) continue;
+    for (const name of decodedNames(source)) {
       if (SECRET_CALLBACK_KEYS.includes(name) || name === 'code') {
         findings.push(makeFinding(CODE.SECRET_IN_REFERER, 'sensitive OAuth material appears in a Referer header', 'referer', OAUTHCAGE_SEVERITY.CRITICAL));
       }
@@ -2556,6 +2589,7 @@ function scanReferer(referer, policy, findings) {
 
 function auditAuthRequest(input, options = {}) {
   const checkedOptions = validateOptionsObject(options, AUTH_REQUEST_OPTION_KEYS, 'auditAuthRequest');
+  validateScopeOptions(checkedOptions, 'auditAuthRequest');
   const policy = resolvePolicy(checkedOptions, 'auditAuthRequest');
   const parsed = parseInput(input, policy, 'authorization request');
   const findings = parsed.findings.slice();
@@ -2564,9 +2598,11 @@ function auditAuthRequest(input, options = {}) {
     findings.push(makeFinding(CODE.RESPONSE_MODE_DENIED, 'authorization request URL must not carry response parameters in a fragment', 'fragment'));
   }
 
+  const requestUri = firstValue(values, 'request_uri');
+  const pushed = policy.requirePar && requestUri !== undefined && REQUEST_URI_PATTERN.test(requestUri);
   const responseType = firstValue(values, 'response_type');
   if (responseType === undefined) {
-    findings.push(makeFinding(CODE.RESPONSE_TYPE_REQUIRED, 'authorization request requires response_type', 'response_type'));
+    if (!pushed) findings.push(makeFinding(CODE.RESPONSE_TYPE_REQUIRED, 'authorization request requires response_type', 'response_type'));
   } else if (IMPLICIT_RESPONSE_TYPES.has(responseType) || /(?:^| )(?:token|id_token)(?: |$)/u.test(responseType)) {
     findings.push(makeFinding(CODE.IMPLICIT_GRANT_DENIED, 'implicit and hybrid token response types are denied by RFC 9700 policy', 'response_type', OAUTHCAGE_SEVERITY.CRITICAL));
   } else if (!policy.allowedResponseTypes.includes(responseType)) {
@@ -2576,7 +2612,7 @@ function auditAuthRequest(input, options = {}) {
   validateClientId(values, findings, true, 'authorization request');
   const redirectUri = firstValue(values, 'redirect_uri');
   if (redirectUri === undefined) {
-    findings.push(makeFinding(CODE.REDIRECT_INVALID, 'authorization request requires redirect_uri', 'redirect_uri'));
+    if (!pushed) findings.push(makeFinding(CODE.REDIRECT_INVALID, 'authorization request requires redirect_uri', 'redirect_uri'));
   } else {
     auditRedirectValue(redirectUri, checkedOptions, policy, findings, 'redirect_uri');
   }
@@ -2585,7 +2621,7 @@ function auditAuthRequest(input, options = {}) {
 
   const state = firstValue(values, 'state');
   if (state === undefined) {
-    if (policy.requireState) findings.push(makeFinding(CODE.STATE_REQUIRED, 'authorization request requires a high entropy state value', 'state', OAUTHCAGE_SEVERITY.CRITICAL));
+    if (policy.requireState && !pushed) findings.push(makeFinding(CODE.STATE_REQUIRED, 'authorization request requires a high entropy state value', 'state', OAUTHCAGE_SEVERITY.CRITICAL));
   } else {
     validateShape((value) => validateStateShape(value, policy.minStateLength), state, 'state', findings);
   }
@@ -2595,7 +2631,7 @@ function auditAuthRequest(input, options = {}) {
   const challenge = firstValue(values, 'code_challenge');
   const challengeMethod = firstValue(values, 'code_challenge_method');
   if (challenge === undefined) {
-    if (policy.requirePkce) findings.push(makeFinding(CODE.PKCE_REQUIRED, 'authorization code flow requires an S256 PKCE challenge', 'code_challenge', OAUTHCAGE_SEVERITY.CRITICAL));
+    if (policy.requirePkce && !pushed) findings.push(makeFinding(CODE.PKCE_REQUIRED, 'authorization code flow requires an S256 PKCE challenge', 'code_challenge', OAUTHCAGE_SEVERITY.CRITICAL));
   } else {
     validateChallengeShape(challenge, challengeMethod, findings);
   }
@@ -2603,15 +2639,14 @@ function auditAuthRequest(input, options = {}) {
     findings.push(makeFinding(CODE.PKCE_INVALID_CHALLENGE, 'code_challenge_method without code_challenge is invalid', 'code_challenge_method'));
   }
 
-  const requestUri = firstValue(values, 'request_uri');
   if (policy.requirePar && requestUri === undefined) {
     findings.push(makeFinding(CODE.PAR_REQUIRED, 'confidential client policy requires a pushed authorization request URI', 'request_uri'));
   }
-  if (requestUri !== undefined && (!/^urn:[A-Za-z0-9][A-Za-z0-9-]{1,30}:[A-Za-z0-9._~:-]{8,512}$/u.test(requestUri))) {
+  if (requestUri !== undefined && !REQUEST_URI_PATTERN.test(requestUri)) {
     findings.push(makeFinding(CODE.REQUEST_URI_INVALID, 'request_uri must be a bounded opaque URN', 'request_uri'));
   }
   const responseMode = firstValue(values, 'response_mode');
-  if (responseMode === 'fragment') {
+  if (responseMode !== undefined && /^fragment(?:\.|$)/u.test(responseMode)) {
     findings.push(makeFinding(CODE.RESPONSE_MODE_DENIED, 'fragment response mode is denied', 'response_mode', OAUTHCAGE_SEVERITY.CRITICAL));
   }
   scanSensitiveKeys(values, 'authorization request', findings, true);
@@ -2626,6 +2661,7 @@ function auditAuthRequest(input, options = {}) {
 
 function auditCallback(input, options = {}) {
   const checkedOptions = validateOptionsObject(options, CALLBACK_OPTION_KEYS, 'auditCallback');
+  validateScopeOptions(checkedOptions, 'auditCallback');
   const policy = resolvePolicy(checkedOptions, 'auditCallback');
   const parsed = parseInput(input, policy, 'authorization callback');
   const findings = parsed.findings.slice();
@@ -2659,13 +2695,15 @@ function auditCallback(input, options = {}) {
 
   const state = firstValue(values, 'state');
   if (state === undefined) {
-    if (policy.requireState) findings.push(makeFinding(CODE.STATE_REQUIRED, 'authorization callback requires state for CSRF protection', 'state', OAUTHCAGE_SEVERITY.CRITICAL));
+    if (policy.requireState || hasOption(checkedOptions, 'expectedState')) findings.push(makeFinding(CODE.STATE_REQUIRED, 'authorization callback requires state for CSRF protection', 'state', OAUTHCAGE_SEVERITY.CRITICAL));
   } else if (typeof checkedOptions.expectedState === 'string') {
     try {
       verifyState(checkedOptions.expectedState, state, { minStateLength: policy.minStateLength });
     } catch (shapeError) {
       findings.push(errorFinding(shapeError, 'state', CODE.STATE_MISMATCH));
     }
+  } else if (hasOption(checkedOptions, 'expectedState')) {
+    findings.push(makeFinding(CODE.STATE_MISMATCH, 'expectedState was supplied without a string value', 'expectedState', OAUTHCAGE_SEVERITY.CRITICAL));
   } else {
     validateShape((value) => validateStateShape(value, policy.minStateLength), state, 'state', findings);
   }
@@ -2681,13 +2719,13 @@ function auditCallback(input, options = {}) {
       findings.push(makeFinding(CODE.ISSUER_REQUIRED, 'RFC 9207 issuer parameter is required on the callback', 'iss', OAUTHCAGE_SEVERITY.CRITICAL));
     }
   } else if (typeof checkedOptions.expectedIssuer !== 'string' || checkedOptions.expectedIssuer.length === 0) {
-    if (policy.requireIssuerInCallback) {
+    if (policy.requireIssuerInCallback || hasOption(checkedOptions, 'expectedIssuer')) {
       findings.push(makeFinding(CODE.ISSUER_EXPECTED_REQUIRED, 'an expected issuer is required to validate RFC 9207 iss', 'expectedIssuer'));
     }
   } else {
     compareIssuer(issuer, checkedOptions.expectedIssuer, policy, findings);
   }
-  if (issuer === undefined && typeof checkedOptions.expectedIssuer === 'string' && !policy.requireIssuerInCallback) {
+  if (issuer === undefined && hasOption(checkedOptions, 'expectedIssuer') && !policy.requireIssuerInCallback) {
     findings.push(makeFinding(CODE.ISSUER_REQUIRED, 'issuer validation was configured but no iss value was returned', 'iss'));
   }
 
@@ -2704,8 +2742,9 @@ function auditCallback(input, options = {}) {
 
 function auditTokenRequest(input, options = {}) {
   const checkedOptions = validateOptionsObject(options, TOKEN_REQUEST_OPTION_KEYS, 'auditTokenRequest');
+  validateScopeOptions(checkedOptions, 'auditTokenRequest');
   const policy = resolvePolicy(checkedOptions, 'auditTokenRequest');
-  const parsed = parseInput(input, policy, 'token request');
+  const parsed = parseParameters(input, policy, 'token request');
   const findings = parsed.findings.slice();
   const values = parsed.values;
 
@@ -2736,7 +2775,7 @@ function auditTokenRequest(input, options = {}) {
     }
     const verifier = firstValue(values, 'code_verifier');
     if (verifier === undefined) {
-      if (policy.requirePkce) findings.push(makeFinding(CODE.PKCE_REQUIRED, 'authorization code token request requires a PKCE verifier', 'code_verifier', OAUTHCAGE_SEVERITY.CRITICAL));
+      if (policy.requirePkce || hasOption(checkedOptions, 'expectedCodeChallenge')) findings.push(makeFinding(CODE.PKCE_REQUIRED, 'authorization code token request requires a PKCE verifier', 'code_verifier', OAUTHCAGE_SEVERITY.CRITICAL));
     } else {
       validateShape(validatePkceVerifierShape, verifier, 'code_verifier', findings);
       if (typeof checkedOptions.expectedCodeChallenge === 'string') {
@@ -2745,6 +2784,8 @@ function auditTokenRequest(input, options = {}) {
         } catch (pkceError) {
           findings.push(errorFinding(pkceError, 'code_verifier', CODE.PKCE_MISMATCH));
         }
+      } else if (hasOption(checkedOptions, 'expectedCodeChallenge')) {
+        findings.push(makeFinding(CODE.PKCE_INVALID_CHALLENGE, 'expectedCodeChallenge was supplied without a string value', 'expectedCodeChallenge', OAUTHCAGE_SEVERITY.CRITICAL));
       }
     }
   }

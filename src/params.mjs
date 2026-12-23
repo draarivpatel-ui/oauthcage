@@ -47,7 +47,7 @@ export function parseParameterString(text, policy, field) {
       findings.push(makeFinding(CODE.CONTROL_CHARACTER, field + ' contains a control character in a parameter value', field));
       continue;
     }
-    if (/[\u00AD\u200B-\u200F\u202A-\u202E\u2066-\u2069\uFEFF]/u.test(value)) {
+    if (/[\u00AD\u061C\u200B-\u200F\u202A-\u202E\u2066-\u2069\uFEFF]/u.test(value)) {
       findings.push(makeFinding(CODE.BIDI_CONTROL, field + ' contains a hidden or bidi character in a parameter value', field));
       continue;
     }
@@ -119,7 +119,7 @@ export function parseParameterObject(input, policy, field) {
         findings.push(makeFinding(CODE.CONTROL_CHARACTER, field + ' contains a control character in a parameter value', field));
         continue;
       }
-      if (/[\u00AD\u200B-\u200F\u202A-\u202E\u2066-\u2069\uFEFF]/u.test(item)) {
+      if (/[\u00AD\u061C\u200B-\u200F\u202A-\u202E\u2066-\u2069\uFEFF]/u.test(item)) {
         findings.push(makeFinding(CODE.BIDI_CONTROL, field + ' contains a hidden or bidi character in a parameter value', field));
         continue;
       }
@@ -151,17 +151,19 @@ export function splitUrlParameters(input, policy, field) {
     if (shorthandHash === -1) return { base: null, query: shorthand, fragment: null, findings };
     return { base: null, query: shorthand.slice(0, shorthandHash), fragment: shorthand.slice(shorthandHash + 1), findings };
   }
+  const prefix = text.split('?', 1)[0];
+  const isUrl = !prefix.includes('&') && (!prefix.includes('=') || /^(?:[A-Za-z][A-Za-z0-9+.-]*:|\/)/u.test(prefix));
   const hash = text.indexOf('#');
   let fragment = null;
   if (hash !== -1) {
     fragment = text.slice(hash + 1);
     text = text.slice(0, hash);
   }
-  const question = text.indexOf('?');
+  const question = isUrl ? text.indexOf('?') : -1;
   if (question !== -1) {
     return { base: text.slice(0, question), query: text.slice(question + 1), fragment, findings };
   }
-  if (/^[A-Za-z][A-Za-z0-9+.-]*:/u.test(text)) {
+  if (isUrl && /^[A-Za-z][A-Za-z0-9+.-]*:/u.test(text)) {
     return { base: text, query: null, fragment, findings };
   }
   return { base: null, query: text, fragment, findings };

@@ -4,7 +4,7 @@ import { createHash, timingSafeEqual } from 'node:crypto';
 import { CODE, OAuthCageError, OAUTHCAGE_SEVERITY } from './errors.mjs';
 
 export const CONTROL_CHARACTER_PATTERN = /[\u0000-\u001F\u007F-\u009F]/u;
-export const BIDI_OR_INVISIBLE_PATTERN = /[\u00AD\u200B-\u200F\u202A-\u202E\u2066-\u2069\uFEFF]/u;
+export const BIDI_OR_INVISIBLE_PATTERN = /[\u00AD\u061C\u200B-\u200F\u202A-\u202E\u2066-\u2069\uFEFF]/u;
 export const WHITESPACE_PATTERN = /\s/u;
 export const SENSITIVE_PARAMETER_NAMES = Object.freeze([
   'access_token',
@@ -100,6 +100,7 @@ export function firstUnsafeCharacter(text) {
     if (code <= 0x1F || (code >= 0x7F && code <= 0x9F)) return { kind: 'control', index };
     if (
       code === 0x00AD ||
+      code === 0x061C ||
       (code >= 0x200B && code <= 0x200F) ||
       (code >= 0x202A && code <= 0x202E) ||
       (code >= 0x2066 && code <= 0x2069) ||
@@ -184,31 +185,24 @@ export function timingSafeStringEqual(left, right) {
 }
 
 export function repeatedChunkPattern(value) {
-  for (let width = 1; width <= 12; width += 1) {
-    if (value.length % width !== 0) continue;
-    const chunk = value.slice(0, width);
-    let repeats = true;
-    for (let index = width; index < value.length; index += width) {
-      if (value.slice(index, index + width) !== chunk) {
-        repeats = false;
-        break;
-      }
-    }
-    if (repeats) return true;
+  for (let width = 1; width <= value.length / 2; width += 1) {
+    let index = width;
+    while (index < value.length && value[index] === value[index - width]) index += 1;
+    if (index === value.length) return true;
   }
   return false;
 }
 
 export function sequentialCharacters(value) {
   if (value.length < 4) return false;
-  let ascending = true;
-  let descending = true;
+  let ascending = 0;
+  let descending = 0;
   for (let index = 1; index < value.length; index += 1) {
     const difference = value.charCodeAt(index) - value.charCodeAt(index - 1);
-    if (difference !== 1) ascending = false;
-    if (difference !== -1) descending = false;
+    if (difference === 1) ascending += 1;
+    if (difference === -1) descending += 1;
   }
-  return ascending || descending;
+  return Math.max(ascending, descending) > (value.length - 1) / 2;
 }
 
 export function predictableToken(value) {
@@ -277,6 +271,7 @@ export function neutralizeTerminal(text) {
       codePoint <= 0x1F ||
       (codePoint >= 0x7F && codePoint <= 0x9F) ||
       codePoint === 0x00AD ||
+      codePoint === 0x061C ||
       (codePoint >= 0x200B && codePoint <= 0x200F) ||
       (codePoint >= 0x2028 && codePoint <= 0x202E) ||
       (codePoint >= 0x2066 && codePoint <= 0x2069) ||

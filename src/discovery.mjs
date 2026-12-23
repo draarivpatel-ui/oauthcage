@@ -19,6 +19,9 @@ const ENDPOINT_KEYS = Object.freeze([
   'revocation_endpoint',
   'pushed_authorization_request_endpoint',
   'introspection_endpoint',
+  'registration_endpoint',
+  'device_authorization_endpoint',
+  'backchannel_authentication_endpoint',
   'end_session_endpoint'
 ]);
 const REQUIRED_ENDPOINT_KEYS = Object.freeze(['authorization_endpoint', 'token_endpoint', 'jwks_uri']);
@@ -146,11 +149,14 @@ function auditHost(parts, policy, field, findings) {
     return { hostKind: 'ipv4', ipScope: scope, tunnel: null };
   }
 
-  const normalized = host.endsWith('.') ? host.slice(0, -1) : host;
-  if (internalHostname(normalized)) {
+  const ascii = domainToASCII(host);
+  if (parseIpv4Like(ascii) !== null) {
+    findings.push(makeFinding(CODE.ENDPOINT_IP_OBFUSCATED, field + ' uses an ambiguous decimal, octal, hexadecimal, or shorthand IPv4 form', field, OAUTHCAGE_SEVERITY.CRITICAL));
+    return { hostKind: 'ipv4', ipScope: 'obfuscated', tunnel: null };
+  }
+  if (internalHostname(host) || (ascii.length > 0 && internalHostname(ascii))) {
     findings.push(makeFinding(CODE.ENDPOINT_INTERNAL_HOST, field + ' targets localhost, a single-label, .local, or .internal name', field, OAUTHCAGE_SEVERITY.CRITICAL));
   }
-  const ascii = domainToASCII(host);
   if (ascii.length === 0 || ascii.length > 253) {
     findings.push(makeFinding(CODE.ENDPOINT_HOST_INVALID, field + ' host is not a valid DNS name', field));
   } else {
