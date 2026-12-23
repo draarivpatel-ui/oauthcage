@@ -359,7 +359,7 @@ export function auditCallback(input, options = {}) {
 
   const state = firstValue(values, 'state');
   if (state === undefined) {
-    if (policy.requireState) findings.push(makeFinding(CODE.STATE_REQUIRED, 'authorization callback requires state for CSRF protection', 'state', OAUTHCAGE_SEVERITY.CRITICAL));
+    if (policy.requireState || hasOption(checkedOptions, 'expectedState')) findings.push(makeFinding(CODE.STATE_REQUIRED, 'authorization callback requires state for CSRF protection', 'state', OAUTHCAGE_SEVERITY.CRITICAL));
   } else if (typeof checkedOptions.expectedState === 'string') {
     try {
       verifyState(checkedOptions.expectedState, state, { minStateLength: policy.minStateLength });
@@ -389,7 +389,7 @@ export function auditCallback(input, options = {}) {
   } else {
     compareIssuer(issuer, checkedOptions.expectedIssuer, policy, findings);
   }
-  if (issuer === undefined && typeof checkedOptions.expectedIssuer === 'string' && !policy.requireIssuerInCallback) {
+  if (issuer === undefined && hasOption(checkedOptions, 'expectedIssuer') && !policy.requireIssuerInCallback) {
     findings.push(makeFinding(CODE.ISSUER_REQUIRED, 'issuer validation was configured but no iss value was returned', 'iss'));
   }
 
@@ -439,7 +439,7 @@ export function auditTokenRequest(input, options = {}) {
     }
     const verifier = firstValue(values, 'code_verifier');
     if (verifier === undefined) {
-      if (policy.requirePkce || typeof checkedOptions.expectedCodeChallenge === 'string') findings.push(makeFinding(CODE.PKCE_REQUIRED, 'authorization code token request requires a PKCE verifier', 'code_verifier', OAUTHCAGE_SEVERITY.CRITICAL));
+      if (policy.requirePkce || hasOption(checkedOptions, 'expectedCodeChallenge')) findings.push(makeFinding(CODE.PKCE_REQUIRED, 'authorization code token request requires a PKCE verifier', 'code_verifier', OAUTHCAGE_SEVERITY.CRITICAL));
     } else {
       validateShape(validatePkceVerifierShape, verifier, 'code_verifier', findings);
       if (typeof checkedOptions.expectedCodeChallenge === 'string') {

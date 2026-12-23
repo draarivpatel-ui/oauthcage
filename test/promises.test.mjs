@@ -181,3 +181,18 @@ test('CLI refuses a repeated single value option', () => {
   const result = spawnSync(process.execPath, [cli, 'audit-callback', encode(CALLBACK), '--expected-state', 'x', '--expected-state', 'y', '--expected-issuer', ISSUER], { encoding: 'utf8' });
   assert.equal(result.status, 2);
 });
+
+test('a custom policy fails when a supplied expected value has nothing to compare', () => {
+  const policy = createOAuthPolicy('strict', { requireState: false, requireIssuerInCallback: false, requirePkce: false });
+  const callback = encode({ code: CALLBACK.code });
+  const { code_verifier: verifier, ...withoutVerifier } = TOKEN;
+  const token = (options) => codes(auditTokenRequest(encode(withoutVerifier), { registeredRedirectUris: [REDIRECT], policy, ...options }));
+  assert.ok(verifier);
+  assert.deepEqual(codes(auditCallback(callback, { policy })), []);
+  assert.deepEqual(token({}), []);
+  for (const [state, issuer, challenge] of [[undefined, undefined, undefined], [null, null, null], [STATE, ISSUER, PAIR.challenge]]) {
+    assert.deepEqual(codes(auditCallback(callback, { policy, expectedState: state })), ['STATE_REQUIRED']);
+    assert.deepEqual(codes(auditCallback(callback, { policy, expectedIssuer: issuer })), ['ISSUER_REQUIRED']);
+    assert.deepEqual(token({ expectedCodeChallenge: challenge }), ['PKCE_REQUIRED']);
+  }
+});
