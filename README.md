@@ -12,9 +12,13 @@ OAuth implementations often fail at integration boundaries rather than in crypto
 
 ## Install
 
+`oauthcage` is not on npm yet, so install it from GitHub:
+
 ```sh
-npm install oauthcage
+npm install --allow-git=root github:draarivpatel-ui/oauthcage
 ```
+
+npm 12 and newer need `--allow-git=root` to install a package from GitHub.
 
 Node.js 18 or newer is required.
 
@@ -195,6 +199,8 @@ Presets:
 Policies and audit results are deeply frozen. Preset objects must not be mutated.
 
 ## CLI
+
+The install puts the command in your project, not on your `PATH`. Put `npx --no` in front of it, for example `npx --no oauthcage --help`.
 
 ```sh
 oauthcage gen-pkce
