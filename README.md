@@ -18,7 +18,7 @@ OAuth implementations often fail at integration boundaries rather than in crypto
 npm install --allow-git=root github:draarivpatel-ui/oauthcage
 ```
 
-npm 12 and newer need `--allow-git=root` to install a package from GitHub.
+npm 12 and newer need `--allow-git=root` to install a package from GitHub. Add the line `allow-git=root` to your project's `.npmrc` so later `npm install` and `npm ci` runs work too.
 
 Node.js 18 or newer is required.
 
@@ -200,7 +200,7 @@ Policies and audit results are deeply frozen. Preset objects must not be mutated
 
 ## CLI
 
-The install puts the command in your project, not on your `PATH`. Put `npx --no` in front of it, for example `npx --no oauthcage --help`.
+The install puts the command in your project, not on your `PATH`. Put `npx --no` in front of it, for example `npx --no oauthcage gen-pkce`.
 
 ```sh
 oauthcage gen-pkce
