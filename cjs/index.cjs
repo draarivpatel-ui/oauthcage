@@ -2340,7 +2340,7 @@ const { firstValue, hasParameter, parseParameterObject, parseParameters, parsePa
 const { resolvePolicy } = __oauthcageModule3;
 const { validateNonceShape, validatePkceVerifierShape, validateStateShape, verifyPkce, verifyState } = __oauthcageModule6;
 const { analyzeUri, auditRedirectUri } = __oauthcageModule4;
-const { containsSensitiveParameter, finishAudit, makeFinding, validateOptionsObject } = __oauthcageModule2;
+const { containsSensitiveParameter, finishAudit, makeFinding, percentDecode, validateOptionsObject } = __oauthcageModule2;
 /* OAuth 2.0 authorization request, callback, token request, and RFC 9207 mix-up defenses. */
 
 const IMPLICIT_RESPONSE_TYPES = new Set(['token', 'id_token', 'id_token token', 'token id_token']);
@@ -2406,6 +2406,26 @@ function errorFinding(error, field, fallbackCode) {
   return makeFinding(fallbackCode, 'security validation failed', field);
 }
 
+// A path may hold an "&", but no honest one holds "&access_token=": a server that
+// splits the address there would read it as a parameter.
+function scanAddress(base, values, field, findings) {
+  if (base === null || !base.includes('&')) return;
+  const names = base.split(/[&;]/u).slice(1).filter((piece) => piece.includes('=')).map((piece) => {
+    const name = piece.split('=', 1)[0];
+    try {
+      return percentDecode(name, { plusAsSpace: true });
+    } catch {
+      return name;
+    }
+  });
+  if (containsSensitiveParameter(names)) {
+    findings.push(makeFinding(CODE.SECRET_LEAK, field + ' carries a secret or token parameter in an unsafe location', field, OAUTHCAGE_SEVERITY.CRITICAL));
+  }
+  if (names.some((name) => name === 'code' || name === 'error' || Object.hasOwn(values, name))) {
+    findings.push(makeFinding(CODE.DUPLICATE_PARAMETER, field + ' has an OAuth parameter in front of the query', field, OAUTHCAGE_SEVERITY.CRITICAL));
+  }
+}
+
 function parseInput(input, policy, field) {
   if (typeof input === 'string') {
     const split = splitUrlParameters(input, policy, field);
@@ -2414,6 +2434,7 @@ function parseInput(input, policy, field) {
     const findings = split.findings.slice();
     if (query) findings.push(...query.findings);
     if (fragment) findings.push(...fragment.findings);
+    scanAddress(split.base, query ? query.values : Object.create(null), field, findings);
     return {
       base: split.base,
       queryText: split.query,

@@ -5,7 +5,7 @@ import { firstValue, hasParameter, parseParameterObject, parseParameters, parseP
 import { resolvePolicy } from './policy.mjs';
 import { validateNonceShape, validatePkceVerifierShape, validateStateShape, verifyPkce, verifyState } from './pkce.mjs';
 import { analyzeUri, auditRedirectUri } from './uri.mjs';
-import { containsSensitiveParameter, finishAudit, makeFinding, validateOptionsObject } from './util.mjs';
+import { containsSensitiveParameter, finishAudit, makeFinding, percentDecode, validateOptionsObject } from './util.mjs';
 
 const IMPLICIT_RESPONSE_TYPES = new Set(['token', 'id_token', 'id_token token', 'token id_token']);
 const SECRET_CALLBACK_KEYS = Object.freeze(['access_token', 'id_token', 'refresh_token', 'client_secret', 'code_verifier', 'password', 'assertion', 'token']);
@@ -70,6 +70,26 @@ function errorFinding(error, field, fallbackCode) {
   return makeFinding(fallbackCode, 'security validation failed', field);
 }
 
+// A path may hold an "&", but no honest one holds "&access_token=": a server that
+// splits the address there would read it as a parameter.
+function scanAddress(base, values, field, findings) {
+  if (base === null || !base.includes('&')) return;
+  const names = base.split(/[&;]/u).slice(1).filter((piece) => piece.includes('=')).map((piece) => {
+    const name = piece.split('=', 1)[0];
+    try {
+      return percentDecode(name, { plusAsSpace: true });
+    } catch {
+      return name;
+    }
+  });
+  if (containsSensitiveParameter(names)) {
+    findings.push(makeFinding(CODE.SECRET_LEAK, field + ' carries a secret or token parameter in an unsafe location', field, OAUTHCAGE_SEVERITY.CRITICAL));
+  }
+  if (names.some((name) => name === 'code' || name === 'error' || Object.hasOwn(values, name))) {
+    findings.push(makeFinding(CODE.DUPLICATE_PARAMETER, field + ' has an OAuth parameter in front of the query', field, OAUTHCAGE_SEVERITY.CRITICAL));
+  }
+}
+
 function parseInput(input, policy, field) {
   if (typeof input === 'string') {
     const split = splitUrlParameters(input, policy, field);
@@ -78,6 +98,7 @@ function parseInput(input, policy, field) {
     const findings = split.findings.slice();
     if (query) findings.push(...query.findings);
     if (fragment) findings.push(...fragment.findings);
+    scanAddress(split.base, query ? query.values : Object.create(null), field, findings);
     return {
       base: split.base,
       queryText: split.query,

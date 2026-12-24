@@ -6,12 +6,11 @@
 
 - Security: Endpoint audits refuse the Azure platform address `168.63.129.16`, the AS112 ranges `192.31.196.0/24` and `192.175.48.0/24`, the AMT range `192.52.193.0/24`, and the IPv6 AS112 range `2620:4f:8000::/48`.
 - Security: Referer checks decode nested percent encoding up to a bounded depth before looking for OAuth secret parameter names, so forms such as `%2561ccess_token` cannot hide `access_token`.
-
 - Hosts are checked as an IPv4 address and as an internal name again after IDNA mapping, and DNS names with a numeric label no longer fail.
 - `3fff::/20` and `192.88.99.0/24` count as special purpose ranges.
 - A supplied expected state, issuer, or code challenge that is not a string fails the audit. Scope options of the wrong type throw.
 - A stored code challenge requires a verifier under every policy.
-- Token request bodies are always read whole, and callback parameters with a question mark in a value are read correctly. Text with `:`, `/`, `?` or a backslash before the first `=` is read as a URL, also when its path holds an `&`.
+- Token request bodies are always read whole, and callback parameters with a question mark in a value are read correctly. Text with `:`, `/`, `?` or a backslash before the first `=` is read as a URL, also when its path holds an `&`. A path that holds `&code=`, `&error=`, a secret name such as `&access_token=` or the name of a parameter in the query is refused.
 - Referer checks look at every parameter name, whatever the value holds.
 - `response_mode=fragment.jwt` is refused like `fragment`.
 - Policies with `requirePar` accept a pushed request that carries only `client_id` and `request_uri`.
