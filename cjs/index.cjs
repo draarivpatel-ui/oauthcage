@@ -232,6 +232,7 @@ function ipv4Scope(bytes) {
   const [a, b, c, d] = bytes;
   if (a === 169 && b === 254 && c === 169 && d === 254) return 'metadata';
   if (a === 169 && b === 254 && c === 170 && d === 23) return 'metadata';
+  if (a === 168 && b === 63 && c === 129 && d === 16) return 'metadata';
   if (a === 0) return 'unspecified';
   if (a === 10) return 'private';
   if (a === 100 && b >= 64 && b <= 127) return 'cgnat';
@@ -245,8 +246,7 @@ function ipv4Scope(bytes) {
   if (a === 203 && b === 0 && c === 113) return 'documentation';
   if (a >= 224 && a <= 239) return 'multicast';
   if (a >= 240) return 'reserved';
-  if (a === 192 && b === 88 && c === 99) return 'reserved';
-  if (a === 192 && b === 0 && c === 0) return 'protocol';
+  if (a === 192 && ((b === 0 && c === 0) || (b === 31 && c === 196) || (b === 52 && c === 193) || (b === 88 && c === 99) || (b === 175 && c === 48))) return 'protocol';
   return 'public';
 }
 
@@ -353,6 +353,7 @@ function ipv6Analysis(groups) {
   if (groups[0] === 0x2001 && groups[1] === 0x0db8) return { scope: 'documentation', tunnel: null, embeddedIpv4: null };
   if (groups[0] === 0x3fff && groups[1] < 0x1000) return { scope: 'documentation', tunnel: null, embeddedIpv4: null };
   if (groups[0] === 0x2001 && (groups[1] & 0xfe00) === 0) return { scope: 'protocol', tunnel: null, embeddedIpv4: null };
+  if (groups[0] === 0x2620 && groups[1] === 0x004f && groups[2] === 0x8000) return { scope: 'protocol', tunnel: null, embeddedIpv4: null };
   if (groups[0] === 0x0100 && groups.slice(1).every((group) => group === 0)) return { scope: 'discard', tunnel: null, embeddedIpv4: null };
   if (groups[0] < 0x2000 || groups[0] >= 0x4000) return { scope: 'reserved', tunnel: null, embeddedIpv4: null };
   return { scope: 'public', tunnel: null, embeddedIpv4: null };
@@ -2300,22 +2301,21 @@ function splitUrlParameters(input, policy, field) {
     if (shorthandHash === -1) return { base: null, query: shorthand, fragment: null, findings };
     return { base: null, query: shorthand.slice(0, shorthandHash), fragment: shorthand.slice(shorthandHash + 1), findings };
   }
-  const prefix = text.split('?', 1)[0];
-  const isUrl = !prefix.includes('&') && (!prefix.includes('=') || /^(?:[A-Za-z][A-Za-z0-9+.-]*:|\/)/u.test(prefix));
+  // In a bare query such as "code=x&next=/a?b" the "?" is part of a value. Text
+  // with any of these characters before the first "=" is an address, not a query.
+  const isUrl = /[:/?\\]/u.test(text.split('=', 1)[0]);
   const hash = text.indexOf('#');
   let fragment = null;
   if (hash !== -1) {
     fragment = text.slice(hash + 1);
     text = text.slice(0, hash);
   }
-  const question = isUrl ? text.indexOf('?') : -1;
+  if (!isUrl) return { base: null, query: text, fragment, findings };
+  const question = text.indexOf('?');
   if (question !== -1) {
     return { base: text.slice(0, question), query: text.slice(question + 1), fragment, findings };
   }
-  if (isUrl && /^[A-Za-z][A-Za-z0-9+.-]*:/u.test(text)) {
-    return { base: text, query: null, fragment, findings };
-  }
-  return { base: null, query: text, fragment, findings };
+  return { base: text, query: null, fragment, findings };
 }
 
 function parseParameters(input, policy, field) {
@@ -2406,6 +2406,28 @@ function errorFinding(error, field, fallbackCode) {
   return makeFinding(fallbackCode, 'security validation failed', field);
 }
 
+const ADDRESS_PARAMETERS = Object.freeze(['client_id', 'code', 'error', 'iss', 'nonce', 'redirect_uri', 'response_type', 'scope', 'state']);
+
+// A path may hold an "&", but no honest one holds "&access_token": a server that
+// splits the address there would read it as a parameter.
+function scanAddress(base, field, findings) {
+  if (base === null || !base.includes('&')) return;
+  const names = base.split(/[&;]/u).slice(1).map((piece) => {
+    const name = piece.split('=', 1)[0];
+    try {
+      return percentDecode(name, { plusAsSpace: true });
+    } catch {
+      return name;
+    }
+  });
+  if (containsSensitiveParameter(names)) {
+    findings.push(makeFinding(CODE.SECRET_LEAK, field + ' carries a secret or token parameter in an unsafe location', field, OAUTHCAGE_SEVERITY.CRITICAL));
+  }
+  if (names.some((name) => ADDRESS_PARAMETERS.includes(name))) {
+    findings.push(makeFinding(CODE.DUPLICATE_PARAMETER, field + ' has an OAuth parameter in front of the query', field, OAUTHCAGE_SEVERITY.CRITICAL));
+  }
+}
+
 function parseInput(input, policy, field) {
   if (typeof input === 'string') {
     const split = splitUrlParameters(input, policy, field);
@@ -2414,6 +2436,7 @@ function parseInput(input, policy, field) {
     const findings = split.findings.slice();
     if (query) findings.push(...query.findings);
     if (fragment) findings.push(...fragment.findings);
+    scanAddress(split.base, field, findings);
     return {
       base: split.base,
       queryText: split.query,
@@ -2556,18 +2579,37 @@ function compareIssuer(actual, expected, policy, findings) {
   }
 }
 
-function decodedNames(text) {
-  const names = new Set();
-  for (const piece of text.split('&')) {
-    const rawName = piece.split('=', 1)[0];
-    if (rawName.length > 128) continue;
-    try {
-      names.add(percentDecode(rawName, { plusAsSpace: true }));
-    } catch {
-      continue;
+function loosePercentDecode(text) {
+  let output = '';
+  for (let index = 0; index < text.length; index += 1) {
+    const character = text[index];
+    if (character === '%' && index + 2 < text.length && /^[0-9A-Fa-f]{2}$/u.test(text.slice(index + 1, index + 3))) {
+      const byte = Number.parseInt(text.slice(index + 1, index + 3), 16);
+      output += byte < 0x80 ? String.fromCharCode(byte) : text.slice(index, index + 3);
+      index += 2;
+    } else if (character === '+') {
+      output += ' ';
+    } else {
+      output += character;
     }
   }
-  return names;
+  return output;
+}
+
+function scanSensitiveParameterNames(text, maxRounds = 16) {
+  let current = text;
+  for (let round = 0; round < maxRounds; round += 1) {
+    for (const piece of current.split('&')) {
+      const rawName = piece.split('=', 1)[0];
+      if (rawName.length === 0 || rawName.length > 128) continue;
+      const name = loosePercentDecode(rawName).toLowerCase();
+      if (SECRET_CALLBACK_KEYS.includes(name) || name === 'code') return { sensitive: true, incomplete: false };
+    }
+    const decoded = loosePercentDecode(current);
+    if (decoded === current) return { sensitive: false, incomplete: false };
+    current = decoded;
+  }
+  return { sensitive: false, incomplete: true };
 }
 
 function scanReferer(referer, policy, findings) {
@@ -2579,10 +2621,11 @@ function scanReferer(referer, policy, findings) {
   const split = splitUrlParameters(referer, policy, 'referer');
   for (const source of [split.query, split.fragment]) {
     if (source === null) continue;
-    for (const name of decodedNames(source)) {
-      if (SECRET_CALLBACK_KEYS.includes(name) || name === 'code') {
-        findings.push(makeFinding(CODE.SECRET_IN_REFERER, 'sensitive OAuth material appears in a Referer header', 'referer', OAUTHCAGE_SEVERITY.CRITICAL));
-      }
+    const scan = scanSensitiveParameterNames(source);
+    if (scan.sensitive) {
+      findings.push(makeFinding(CODE.SECRET_IN_REFERER, 'sensitive OAuth material appears in a Referer header', 'referer', OAUTHCAGE_SEVERITY.CRITICAL));
+    } else if (scan.incomplete) {
+      findings.push(makeFinding(CODE.INVALID_ENCODING, 'Referer contains excessively nested percent encoding', 'referer'));
     }
   }
 }
@@ -2827,7 +2870,7 @@ const { auditDiscoveryMetadata, auditEndpointUrl } = __oauthcageModule5;
 const { neutralizeTerminal, redactSensitiveText } = __oauthcageModule2;
 /* oauthcage public API. Zero network access, zero runtime dependencies, deterministic validation. */
 
-const OAUTHCAGE_VERSION = '1.0.0';
+const OAUTHCAGE_VERSION = '1.0.1';
 
 const oauthcage = Object.freeze({
   OAUTHCAGE_VERSION,

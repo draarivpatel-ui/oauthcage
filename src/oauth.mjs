@@ -70,6 +70,28 @@ function errorFinding(error, field, fallbackCode) {
   return makeFinding(fallbackCode, 'security validation failed', field);
 }
 
+const ADDRESS_PARAMETERS = Object.freeze(['client_id', 'code', 'error', 'iss', 'nonce', 'redirect_uri', 'response_type', 'scope', 'state']);
+
+// A path may hold an "&", but no honest one holds "&access_token": a server that
+// splits the address there would read it as a parameter.
+function scanAddress(base, field, findings) {
+  if (base === null || !base.includes('&')) return;
+  const names = base.split(/[&;]/u).slice(1).map((piece) => {
+    const name = piece.split('=', 1)[0];
+    try {
+      return percentDecode(name, { plusAsSpace: true });
+    } catch {
+      return name;
+    }
+  });
+  if (containsSensitiveParameter(names)) {
+    findings.push(makeFinding(CODE.SECRET_LEAK, field + ' carries a secret or token parameter in an unsafe location', field, OAUTHCAGE_SEVERITY.CRITICAL));
+  }
+  if (names.some((name) => ADDRESS_PARAMETERS.includes(name))) {
+    findings.push(makeFinding(CODE.DUPLICATE_PARAMETER, field + ' has an OAuth parameter in front of the query', field, OAUTHCAGE_SEVERITY.CRITICAL));
+  }
+}
+
 function parseInput(input, policy, field) {
   if (typeof input === 'string') {
     const split = splitUrlParameters(input, policy, field);
@@ -78,6 +100,7 @@ function parseInput(input, policy, field) {
     const findings = split.findings.slice();
     if (query) findings.push(...query.findings);
     if (fragment) findings.push(...fragment.findings);
+    scanAddress(split.base, field, findings);
     return {
       base: split.base,
       queryText: split.query,
@@ -220,18 +243,37 @@ function compareIssuer(actual, expected, policy, findings) {
   }
 }
 
-function decodedNames(text) {
-  const names = new Set();
-  for (const piece of text.split('&')) {
-    const rawName = piece.split('=', 1)[0];
-    if (rawName.length > 128) continue;
-    try {
-      names.add(percentDecode(rawName, { plusAsSpace: true }));
-    } catch {
-      continue;
+function loosePercentDecode(text) {
+  let output = '';
+  for (let index = 0; index < text.length; index += 1) {
+    const character = text[index];
+    if (character === '%' && index + 2 < text.length && /^[0-9A-Fa-f]{2}$/u.test(text.slice(index + 1, index + 3))) {
+      const byte = Number.parseInt(text.slice(index + 1, index + 3), 16);
+      output += byte < 0x80 ? String.fromCharCode(byte) : text.slice(index, index + 3);
+      index += 2;
+    } else if (character === '+') {
+      output += ' ';
+    } else {
+      output += character;
     }
   }
-  return names;
+  return output;
+}
+
+function scanSensitiveParameterNames(text, maxRounds = 16) {
+  let current = text;
+  for (let round = 0; round < maxRounds; round += 1) {
+    for (const piece of current.split('&')) {
+      const rawName = piece.split('=', 1)[0];
+      if (rawName.length === 0 || rawName.length > 128) continue;
+      const name = loosePercentDecode(rawName).toLowerCase();
+      if (SECRET_CALLBACK_KEYS.includes(name) || name === 'code') return { sensitive: true, incomplete: false };
+    }
+    const decoded = loosePercentDecode(current);
+    if (decoded === current) return { sensitive: false, incomplete: false };
+    current = decoded;
+  }
+  return { sensitive: false, incomplete: true };
 }
 
 function scanReferer(referer, policy, findings) {
@@ -243,10 +285,11 @@ function scanReferer(referer, policy, findings) {
   const split = splitUrlParameters(referer, policy, 'referer');
   for (const source of [split.query, split.fragment]) {
     if (source === null) continue;
-    for (const name of decodedNames(source)) {
-      if (SECRET_CALLBACK_KEYS.includes(name) || name === 'code') {
-        findings.push(makeFinding(CODE.SECRET_IN_REFERER, 'sensitive OAuth material appears in a Referer header', 'referer', OAUTHCAGE_SEVERITY.CRITICAL));
-      }
+    const scan = scanSensitiveParameterNames(source);
+    if (scan.sensitive) {
+      findings.push(makeFinding(CODE.SECRET_IN_REFERER, 'sensitive OAuth material appears in a Referer header', 'referer', OAUTHCAGE_SEVERITY.CRITICAL));
+    } else if (scan.incomplete) {
+      findings.push(makeFinding(CODE.INVALID_ENCODING, 'Referer contains excessively nested percent encoding', 'referer'));
     }
   }
 }
