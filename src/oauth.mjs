@@ -5,7 +5,7 @@ import { firstValue, hasParameter, parseParameterObject, parseParameters, parseP
 import { resolvePolicy } from './policy.mjs';
 import { validateNonceShape, validatePkceVerifierShape, validateStateShape, verifyPkce, verifyState } from './pkce.mjs';
 import { analyzeUri, auditRedirectUri } from './uri.mjs';
-import { containsSensitiveParameter, finishAudit, makeFinding, percentDecode, validateOptionsObject } from './util.mjs';
+import { containsSensitiveParameter, finishAudit, makeFinding, validateOptionsObject } from './util.mjs';
 
 const IMPLICIT_RESPONSE_TYPES = new Set(['token', 'id_token', 'id_token token', 'token id_token']);
 const SECRET_CALLBACK_KEYS = Object.freeze(['access_token', 'id_token', 'refresh_token', 'client_secret', 'code_verifier', 'password', 'assertion', 'token']);
@@ -220,18 +220,37 @@ function compareIssuer(actual, expected, policy, findings) {
   }
 }
 
-function decodedNames(text) {
-  const names = new Set();
-  for (const piece of text.split('&')) {
-    const rawName = piece.split('=', 1)[0];
-    if (rawName.length > 128) continue;
-    try {
-      names.add(percentDecode(rawName, { plusAsSpace: true }));
-    } catch {
-      continue;
+function loosePercentDecode(text) {
+  let output = '';
+  for (let index = 0; index < text.length; index += 1) {
+    const character = text[index];
+    if (character === '%' && index + 2 < text.length && /^[0-9A-Fa-f]{2}$/u.test(text.slice(index + 1, index + 3))) {
+      const byte = Number.parseInt(text.slice(index + 1, index + 3), 16);
+      output += byte < 0x80 ? String.fromCharCode(byte) : text.slice(index, index + 3);
+      index += 2;
+    } else if (character === '+') {
+      output += ' ';
+    } else {
+      output += character;
     }
   }
-  return names;
+  return output;
+}
+
+function scanSensitiveParameterNames(text, maxRounds = 16) {
+  let current = text;
+  for (let round = 0; round < maxRounds; round += 1) {
+    for (const piece of current.split('&')) {
+      const rawName = piece.split('=', 1)[0];
+      if (rawName.length === 0 || rawName.length > 128) continue;
+      const name = loosePercentDecode(rawName).toLowerCase();
+      if (SECRET_CALLBACK_KEYS.includes(name) || name === 'code') return { sensitive: true, incomplete: false };
+    }
+    const decoded = loosePercentDecode(current);
+    if (decoded === current) return { sensitive: false, incomplete: false };
+    current = decoded;
+  }
+  return { sensitive: false, incomplete: true };
 }
 
 function scanReferer(referer, policy, findings) {
@@ -243,10 +262,11 @@ function scanReferer(referer, policy, findings) {
   const split = splitUrlParameters(referer, policy, 'referer');
   for (const source of [split.query, split.fragment]) {
     if (source === null) continue;
-    for (const name of decodedNames(source)) {
-      if (SECRET_CALLBACK_KEYS.includes(name) || name === 'code') {
-        findings.push(makeFinding(CODE.SECRET_IN_REFERER, 'sensitive OAuth material appears in a Referer header', 'referer', OAUTHCAGE_SEVERITY.CRITICAL));
-      }
+    const scan = scanSensitiveParameterNames(source);
+    if (scan.sensitive) {
+      findings.push(makeFinding(CODE.SECRET_IN_REFERER, 'sensitive OAuth material appears in a Referer header', 'referer', OAUTHCAGE_SEVERITY.CRITICAL));
+    } else if (scan.incomplete) {
+      findings.push(makeFinding(CODE.INVALID_ENCODING, 'Referer contains excessively nested percent encoding', 'referer'));
     }
   }
 }

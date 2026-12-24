@@ -132,7 +132,7 @@ The callback firewall:
 - requires `state` and compares it in constant time when `expectedState` is supplied. A supplied `expectedState`, `expectedIssuer`, or `expectedCodeChallenge` that is not a string, such as `undefined` from an expired session, fails the audit
 - validates authorization code shape without echoing it in findings
 - detects token and secret parameters in callback query strings
-- detects OAuth secrets in Referer query strings or fragments
+- detects OAuth secrets in Referer query strings or fragments, including names hidden behind nested percent encoding
 - detects returned scope escalation relative to the original request
 - rejects conflicting `error` and `code` combinations
 
@@ -176,7 +176,8 @@ Endpoint validation requires HTTPS and rejects:
 
 - userinfo, fragments, unapproved query strings, and unapproved ports
 - loopback, private, link-local, multicast, reserved, documentation, benchmark, CGNAT, and unspecified IP ranges
-- cloud metadata targets including `169.254.169.254`, `169.254.170.23`, and `fd00:ec2::23`
+- cloud metadata targets including `169.254.169.254`, `169.254.170.23`, `168.63.129.16`, and `fd00:ec2::23`
+- special-purpose protocol ranges including `192.31.196.0/24`, `192.52.193.0/24`, `192.88.99.0/24`, `192.175.48.0/24`, `3fff::/20`, and `2620:4f:8000::/48`
 - IPv4-mapped, IPv4-compatible, IPv4-translated, NAT64, NAT64-local, 6to4, Teredo, and ISATAP transition encodings
 - decimal integer, octal, hexadecimal, shorthand, overflowing, or otherwise ambiguous IPv4 forms
 - `localhost`, single-label names, `.local`, and `.internal`

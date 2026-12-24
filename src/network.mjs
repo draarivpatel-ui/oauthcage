@@ -69,6 +69,7 @@ export function ipv4Scope(bytes) {
   const [a, b, c, d] = bytes;
   if (a === 169 && b === 254 && c === 169 && d === 254) return 'metadata';
   if (a === 169 && b === 254 && c === 170 && d === 23) return 'metadata';
+  if (a === 168 && b === 63 && c === 129 && d === 16) return 'metadata';
   if (a === 0) return 'unspecified';
   if (a === 10) return 'private';
   if (a === 100 && b >= 64 && b <= 127) return 'cgnat';
@@ -82,8 +83,7 @@ export function ipv4Scope(bytes) {
   if (a === 203 && b === 0 && c === 113) return 'documentation';
   if (a >= 224 && a <= 239) return 'multicast';
   if (a >= 240) return 'reserved';
-  if (a === 192 && b === 88 && c === 99) return 'reserved';
-  if (a === 192 && b === 0 && c === 0) return 'protocol';
+  if (a === 192 && ((b === 0 && c === 0) || (b === 31 && c === 196) || (b === 52 && c === 193) || (b === 88 && c === 99) || (b === 175 && c === 48))) return 'protocol';
   return 'public';
 }
 
@@ -190,6 +190,7 @@ export function ipv6Analysis(groups) {
   if (groups[0] === 0x2001 && groups[1] === 0x0db8) return { scope: 'documentation', tunnel: null, embeddedIpv4: null };
   if (groups[0] === 0x3fff && groups[1] < 0x1000) return { scope: 'documentation', tunnel: null, embeddedIpv4: null };
   if (groups[0] === 0x2001 && (groups[1] & 0xfe00) === 0) return { scope: 'protocol', tunnel: null, embeddedIpv4: null };
+  if (groups[0] === 0x2620 && groups[1] === 0x004f && groups[2] === 0x8000) return { scope: 'protocol', tunnel: null, embeddedIpv4: null };
   if (groups[0] === 0x0100 && groups.slice(1).every((group) => group === 0)) return { scope: 'discard', tunnel: null, embeddedIpv4: null };
   if (groups[0] < 0x2000 || groups[0] >= 0x4000) return { scope: 'reserved', tunnel: null, embeddedIpv4: null };
   return { scope: 'public', tunnel: null, embeddedIpv4: null };

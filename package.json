@@ -1,6 +1,6 @@
 {
   "name": "oauthcage",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Zero-dependency OAuth 2.0 and OpenID Connect security firewall for redirect URIs, PKCE, callbacks, token requests, discovery metadata, and SSRF-sensitive endpoints",
   "repository": {
     "type": "git",
