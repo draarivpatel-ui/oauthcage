@@ -151,22 +151,21 @@ export function splitUrlParameters(input, policy, field) {
     if (shorthandHash === -1) return { base: null, query: shorthand, fragment: null, findings };
     return { base: null, query: shorthand.slice(0, shorthandHash), fragment: shorthand.slice(shorthandHash + 1), findings };
   }
-  const prefix = text.split('?', 1)[0];
-  const isUrl = !prefix.includes('&') && (!prefix.includes('=') || /^(?:[A-Za-z][A-Za-z0-9+.-]*:|\/)/u.test(prefix));
+  // In a bare query such as "code=x&next=/a?b" the "?" is part of a value. Text
+  // with any of these characters before the first "=" is an address, not a query.
+  const isUrl = /[:/?\\]/u.test(text.split('=', 1)[0]);
   const hash = text.indexOf('#');
   let fragment = null;
   if (hash !== -1) {
     fragment = text.slice(hash + 1);
     text = text.slice(0, hash);
   }
-  const question = isUrl ? text.indexOf('?') : -1;
+  if (!isUrl) return { base: null, query: text, fragment, findings };
+  const question = text.indexOf('?');
   if (question !== -1) {
     return { base: text.slice(0, question), query: text.slice(question + 1), fragment, findings };
   }
-  if (isUrl && /^[A-Za-z][A-Za-z0-9+.-]*:/u.test(text)) {
-    return { base: text, query: null, fragment, findings };
-  }
-  return { base: null, query: text, fragment, findings };
+  return { base: text, query: null, fragment, findings };
 }
 
 export function parseParameters(input, policy, field) {

@@ -8,7 +8,7 @@
 - `3fff::/20` and `192.88.99.0/24` count as special purpose ranges.
 - A supplied expected state, issuer, or code challenge that is not a string fails the audit. Scope options of the wrong type throw.
 - A stored code challenge requires a verifier under every policy.
-- Token request bodies are always read whole, and callback parameters with a question mark in a value are read correctly.
+- Token request bodies are always read whole, and callback parameters with a question mark in a value are read correctly. Text with `:`, `/`, `?` or a backslash before the first `=` is read as a URL, also when its path holds an `&`.
 - Referer checks look at every parameter name, whatever the value holds.
 - `response_mode=fragment.jwt` is refused like `fragment`.
 - Policies with `requirePar` accept a pushed request that carries only `client_id` and `request_uri`.
