@@ -36,10 +36,13 @@ test('an OAuth parameter in front of the query is refused', () => {
   for (const name of ['access_token', 'refresh_token', 'id_token', 'client_secret', 'code_verifier', 'password', 'access%5Ftoken']) {
     for (const base of ['https://app.example/', '/cb', '//app.example/a;b']) {
       assert.ok(codes(callback(`${base}&${name}=secret?x=1&${QUERY}`)).includes('OAUTHCAGE_SECRET_LEAK'), base + name);
+      assert.ok(codes(callback(`${base}&${name}?${QUERY}`)).includes('OAUTHCAGE_SECRET_LEAK'), base + name);
     }
   }
-  for (const name of ['code', 'state', 'error', 'iss']) {
+  for (const name of ['code', 'state', 'error', 'iss', 'nonce', 'scope']) {
+    assert.ok(codes(callback(`https://app.example/&${name}?${QUERY}`)).includes('OAUTHCAGE_DUPLICATE_PARAMETER'), name);
     assert.ok(codes(callback(`https://app.example/&${name}=other?x=1&${QUERY}`)).includes('OAUTHCAGE_DUPLICATE_PARAMETER'), name);
   }
   assert.deepEqual(codes(callback(`https://app.example/a&b=c/callback?${QUERY}`)), []);
+  assert.deepEqual(codes(callback(`https://app.example/a&state-of-art/code&more/callback?${QUERY}`)), []);
 });
