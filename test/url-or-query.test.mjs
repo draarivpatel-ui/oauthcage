@@ -11,7 +11,7 @@ const codes = (result) => result.findings.map((finding) => finding.code);
 test('a URL without a query is not read as parameters because of an ampersand', () => {
   for (const base of ['javascript:alert(1)//&', ' javascript:alert(1)//&', 'http://evil.example/&', 'https://evil.example&',
     '//evil.example/&', '/\\evil.example/&', '\\\\evil.example&', '/cb&']) {
-    assert.equal(callback(base + QUERY).valid, false, base);
+    assert.equal(callback(base + QUERY).ok, false, base);
   }
 });
 
@@ -29,5 +29,5 @@ test('an ampersand in the path does not hide the query', () => {
 
 test('a bare query may hold a question mark in a value', () => {
   assert.deepEqual(codes(callback(QUERY + '&x=/a?b=c')), []);
-  assert.equal(auditAuthRequest('https://as.example/a&b?response_type=token').valid, false);
+  assert.equal(auditAuthRequest('https://as.example/a&b?response_type=token').ok, false);
 });
