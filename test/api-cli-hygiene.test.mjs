@@ -411,7 +411,10 @@ test('package exports dual ESM and CJS entries with declarations', () => {
   const packageJson = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
   assert.equal(packageJson.type, 'module');
   assert.equal(packageJson.exports['.'].import, './src/index.mjs');
-  assert.equal(packageJson.exports['.'].require, './cjs/index.cjs');
+  assert.equal(packageJson.exports['.'].require.default, './cjs/index.cjs');
+  assert.equal(packageJson.exports['.'].require.types, './types/index.d.cts');
+  const types = fs.readFileSync(path.join(root, 'types/index.d.ts'), 'utf8');
+  assert.equal(fs.readFileSync(path.join(root, 'types/index.d.cts'), 'utf8'), types);
   assert.equal(packageJson.exports['.'].types, './types/index.d.ts');
   assert.equal(packageJson.bin.oauthcage, 'bin/oauthcage.mjs');
 });
