@@ -209,12 +209,14 @@ Policies and audit results are deeply frozen. Preset objects must not be mutated
 
 The install puts the command in your project, not on your `PATH`. Put `npx --no` in front of it, for example `npx --no oauthcage gen-pkce`.
 
+Set `VERIFIER` and `CHALLENGE` from the `gen-pkce` output and `STATE` from your original authorization request.
+
 ```sh
 oauthcage gen-pkce
-oauthcage verify-pkce --verifier <verifier> --challenge <challenge>
+oauthcage verify-pkce --verifier "$VERIFIER" --challenge "$CHALLENGE"
 oauthcage audit-redirect https://app.example/cb --registered https://app.example/cb
 oauthcage audit-auth-url - --registered https://app.example/cb < auth-url.txt
-oauthcage audit-callback - --expected-state <state> --expected-issuer https://issuer.example < callback.txt
+oauthcage audit-callback - --expected-state "$STATE" --expected-issuer https://issuer.example < callback.txt
 oauthcage audit-discovery - --expected-issuer https://issuer.example < discovery.json
 oauthcage audit-endpoint https://issuer.example/jwks
 ```
