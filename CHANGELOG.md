@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.0.2 - 2026-12-26
+
+### Fixed
+
+- TypeScript now finds the CommonJS declarations for `require` and keeps the ES module declarations for imports.
+- The README examples run as written.
+
 ## 1.0.1 - 2026-12-24
 
 ### Fixed

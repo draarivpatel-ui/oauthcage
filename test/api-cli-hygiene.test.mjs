@@ -410,7 +410,8 @@ test('package has zero runtime and development dependencies', () => {
 test('package exports dual ESM and CJS entries with declarations', () => {
   const packageJson = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
   assert.equal(packageJson.type, 'module');
-  assert.equal(packageJson.exports['.'].import, './src/index.mjs');
+  assert.equal(Object.keys(packageJson.exports['.'])[0], 'import');
+  assert.equal(packageJson.exports['.'].import.default, './src/index.mjs');
   assert.equal(packageJson.exports['.'].require.default, './cjs/index.cjs');
   assert.equal(packageJson.exports['.'].require.types, './types/index.d.cts');
   const types = fs.readFileSync(path.join(root, 'types/index.d.ts'), 'utf8');
