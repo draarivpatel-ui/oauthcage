@@ -8,5 +8,5 @@
     "exactOptionalPropertyTypes": true,
     "noUncheckedIndexedAccess": true
   },
-  "include": ["types-fixture.ts"]
+  "include": ["types-fixture.ts", "require.cts"]
 }
