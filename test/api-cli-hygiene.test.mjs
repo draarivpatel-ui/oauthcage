@@ -6,7 +6,7 @@ import { spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import * as esm from '../src/index.mjs';
-import { CHALLENGE, ISSUER, REDIRECT_URI, STATE, VERIFIER, validCallbackQuery, validDiscovery } from './helpers.mjs';
+import { CHALLENGE, ISSUER, STATE, VERIFIER, validCallbackQuery, validDiscovery } from './helpers.mjs';
 
 const require = createRequire(import.meta.url);
 const cjs = require('../cjs/index.cjs');
