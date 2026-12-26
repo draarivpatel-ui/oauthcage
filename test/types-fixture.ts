@@ -74,7 +74,22 @@ const discovery = auditDiscoveryMetadata({
 const issuerMatches: boolean = discovery.issuerMatches;
 void issuerMatches;
 
-const customPolicy = createOAuthPolicy('native', { allowLocalhostHttp: true });
+for (const audit of [redirect, auth, callback, token, endpoint, discovery]) {
+  const truncated: boolean = audit.truncated;
+  const totalFindings: number = audit.totalFindings;
+  void truncated;
+  void totalFindings;
+}
+
+const customPolicy = createOAuthPolicy('native', {
+  allowLocalhostHttp: true,
+  maxFindings: 50,
+  maxJsonIntDigits: 16
+});
+const maxFindings: number = customPolicy.maxFindings;
+const maxJsonIntDigits: number = customPolicy.maxJsonIntDigits;
+void maxFindings;
+void maxJsonIntDigits;
 const customName = customPolicy.name;
 void customName;
 const terminalSafe: string = neutralizeTerminal('safe');
@@ -88,6 +103,12 @@ getPolicy('unknown');
 
 // @ts-expect-error policy override booleans do not accept strings
 createOAuthPolicy('strict', { requirePkce: 'yes' });
+
+// @ts-expect-error report limits must be numbers
+createOAuthPolicy('strict', { maxFindings: '50' });
+
+// @ts-expect-error JSON integer digit limits must be numbers
+createOAuthPolicy('strict', { maxJsonIntDigits: '16' });
 
 // @ts-expect-error redirect audits require string candidates
 auditRedirectUri(42, ['https://app.example/cb']);
