@@ -1,6 +1,6 @@
 {
   "name": "oauthcage",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "description": "Zero-dependency OAuth 2.0 and OpenID Connect security firewall for redirect URIs, PKCE, callbacks, token requests, discovery metadata, and SSRF-sensitive endpoints",
   "repository": {
     "type": "git",
@@ -16,12 +16,15 @@
   "types": "./types/index.d.ts",
   "exports": {
     ".": {
+      "import": {
+        "types": "./types/index.d.ts",
+        "default": "./src/index.mjs"
+      },
       "require": {
         "types": "./types/index.d.cts",
         "default": "./cjs/index.cjs"
       },
-      "types": "./types/index.d.ts",
-      "import": "./src/index.mjs"
+      "types": "./types/index.d.ts"
     },
     "./package.json": "./package.json"
   },

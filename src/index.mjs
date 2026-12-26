@@ -8,7 +8,7 @@ import { auditAuthRequest, auditCallback, auditTokenRequest } from './oauth.mjs'
 import { auditDiscoveryMetadata, auditEndpointUrl } from './discovery.mjs';
 import { neutralizeTerminal, redactSensitiveText } from './util.mjs';
 
-export const OAUTHCAGE_VERSION = '1.0.1';
+export const OAUTHCAGE_VERSION = '1.0.2';
 
 const oauthcage = Object.freeze({
   OAUTHCAGE_VERSION,

@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.0.2 - 2026-12-26
+
+### Fixed
+
+- TypeScript now finds the CommonJS declarations for `require` and keeps the ES module declarations for imports.
+- The README command line examples now use shell variables in place of `<verifier>` style placeholders.
+
 ## 1.0.1 - 2026-12-24
 
 ### Fixed

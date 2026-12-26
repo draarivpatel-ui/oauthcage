@@ -2870,7 +2870,7 @@ const { auditDiscoveryMetadata, auditEndpointUrl } = __oauthcageModule5;
 const { neutralizeTerminal, redactSensitiveText } = __oauthcageModule2;
 /* oauthcage public API. Zero network access, zero runtime dependencies, deterministic validation. */
 
-const OAUTHCAGE_VERSION = '1.0.1';
+const OAUTHCAGE_VERSION = '1.0.2';
 
 const oauthcage = Object.freeze({
   OAUTHCAGE_VERSION,
