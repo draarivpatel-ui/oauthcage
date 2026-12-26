@@ -16,9 +16,12 @@
   "types": "./types/index.d.ts",
   "exports": {
     ".": {
+      "require": {
+        "types": "./types/index.d.cts",
+        "default": "./cjs/index.cjs"
+      },
       "types": "./types/index.d.ts",
-      "import": "./src/index.mjs",
-      "require": "./cjs/index.cjs"
+      "import": "./src/index.mjs"
     },
     "./package.json": "./package.json"
   },
